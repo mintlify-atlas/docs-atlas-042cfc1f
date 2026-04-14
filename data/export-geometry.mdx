@@ -1,0 +1,209 @@
+---
+title: "Export point clouds, meshes, and renders from NeRFs"
+description: "Use ns-export to save trained NeRFs as PLY point clouds, textured OBJ meshes, or Gaussian splat files, and ns-render to produce video camera paths."
+---
+
+After training a NeRF, Nerfstudio lets you export the scene as a point cloud, a textured mesh, or a Gaussian splat file, and render video from arbitrary camera paths. The main commands are `ns-export` for geometry and `ns-render` for video.
+
+## Export a point cloud
+
+Point clouds are exported as `.ply` files. You can generate one from the viewer or from the CLI.
+
+**From the viewer:** open the **EXPORT** tab, select **POINT CLOUD**, configure the settings, and copy the command shown at the bottom of the panel.
+
+**From the CLI:**
+
+```bash
+ns-export pointcloud --load-config outputs/.../config.yml --output-dir OUTPUT_DIR
+```
+
+### Key flags
+
+| Flag | Default | Description |
+| :-- | :-- | :-- |
+| `--num-points` | `1000000` | Number of points to generate. Final count may be lower if outlier removal is enabled. |
+| `--remove-outliers` | `True` | Remove statistical outliers from the point cloud. |
+| `--reorient-normals` | `True` | Reorient normals based on view direction. |
+| `--normal-method` | `model_output` | How to estimate normals: `model_output` uses predicted normals, `open3d` estimates them from geometry. |
+| `--save-world-frame` | `False` | When set, saves the point cloud in the original dataset coordinate frame rather than the NeRF's internal scaled space. |
+| `--std-ratio` | `10.0` | Outlier removal threshold as a multiple of the standard deviation of inter-point distances. |
+| `--num-rays-per-batch` | `32768` | Rays evaluated per batch. Decrease if you run out of GPU memory. |
+
+Example with custom settings:
+
+```bash
+ns-export pointcloud \
+  --load-config outputs/poster/nerfacto/2024-01-01_120000/config.yml \
+  --output-dir exports/poster_pointcloud \
+  --num-points 2000000 \
+  --remove-outliers True \
+  --save-world-frame True
+```
+
+## Export a mesh
+
+Nerfstudio provides three mesh export methods. Point clouds are saved as `.ply` files; textured meshes are saved as `.obj` with accompanying material and texture files.
+
+<Tabs>
+  <Tab title="Poisson surface reconstruction">
+    Poisson reconstruction produces the highest quality meshes but requires a model that predicts normals (such as Nerfacto with `--pipeline.model.predict-normals True`).
+
+    <Steps>
+      <Step title="Train with normal prediction enabled">
+        ```bash
+        ns-train nerfacto --pipeline.model.predict-normals True
+        ```
+      </Step>
+
+      <Step title="Export the mesh">
+        ```bash
+        ns-export poisson --load-config CONFIG.yml --output-dir OUTPUT_DIR
+        ```
+
+        Key flags:
+
+        | Flag | Default | Description |
+        | :-- | :-- | :-- |
+        | `--num-points` | `1000000` | Points used to build the mesh. |
+        | `--remove-outliers` | `True` | Remove outliers before meshing. |
+        | `--normal-method` | `model_output` | Normal estimation method. |
+        | `--save-point-cloud` | `False` | Also save the intermediate point cloud. |
+        | `--target-num-faces` | `50000` | Target face count after decimation for texturing. |
+      </Step>
+    </Steps>
+  </Tab>
+
+  <Tab title="TSDF fusion">
+    TSDF (truncated signed distance function) fusion works with all models by integrating depth maps into a volumetric grid.
+
+    ```bash
+    ns-export tsdf --load-config CONFIG.yml --output-dir OUTPUT_DIR
+    ```
+
+    Key flags:
+
+    | Flag | Default | Description |
+    | :-- | :-- | :-- |
+    | `--resolution` | `[128, 128, 128]` | TSDF volume resolution. Accepts a single integer or three integers for X/Y/Z. |
+    | `--downscale-factor` | `2` | Downscale training images before depth integration. |
+    | `--use-bounding-box` | `True` | Restrict the TSDF volume to a bounding box. |
+    | `--bounding-box-min` | `(-1, -1, -1)` | Minimum corner of the bounding box. |
+    | `--bounding-box-max` | `(1, 1, 1)` | Maximum corner of the bounding box. |
+    | `--texture-method` | `nerf` | How to texture the mesh: `nerf` renders textures from the trained model, `tsdf` uses colors from the TSDF volume. |
+    | `--target-num-faces` | `50000` | Target face count after decimation. |
+  </Tab>
+
+  <Tab title="Marching cubes">
+    Marching cubes extracts a surface from a signed distance field (SDF). This method is only compatible with SDF-based models.
+
+    ```bash
+    ns-export marching-cubes --load-config CONFIG.yml --output-dir OUTPUT_DIR
+    ```
+
+    Key flags:
+
+    | Flag | Default | Description |
+    | :-- | :-- | :-- |
+    | `--resolution` | `1024` | Marching cubes grid resolution. Must be divisible by 512. |
+    | `--isosurface-threshold` | `0.0` | The isosurface level for extraction. For SDF models the surface is at 0. |
+    | `--bounding-box-min` | `(-1.0, -1.0, -1.0)` | Minimum corner of the extraction volume. |
+    | `--bounding-box-max` | `(1.0, 1.0, 1.0)` | Maximum corner of the extraction volume. |
+    | `--simplify-mesh` | `False` | Simplify the mesh after extraction. |
+    | `--target-num-faces` | `50000` | Target face count for texturing. |
+
+    <Note>
+      The marching cubes exporter requires a model with an SDF field (e.g., VolSDF, NeuS). It will not work with density-based models such as Nerfacto.
+    </Note>
+  </Tab>
+</Tabs>
+
+### Texture an existing mesh
+
+If you want to simplify or smooth a mesh in external software and then re-texture it with the trained NeRF, use the texture script directly:
+
+```bash
+python nerfstudio/scripts/texture.py \
+  --load-config CONFIG.yml \
+  --input-mesh-filename MESH_FILE \
+  --output-dir OUTPUT_DIR
+```
+
+This works with any mesh format supported by [PyMeshLab](https://pymeshlab.readthedocs.io/en/latest/), including `.ply` and `.obj`.
+
+## Export a Gaussian splat
+
+Gaussian splat models trained with `splatfacto` can be exported as a `.ply` file compatible with standard Gaussian splatting viewers:
+
+```bash
+ns-export gaussian-splat --load-config CONFIG.yml --output-dir OUTPUT_DIR
+```
+
+Key flags:
+
+| Flag | Default | Description |
+| :-- | :-- | :-- |
+| `--output-filename` | `splat.ply` | Name of the output file. |
+| `--ply-color-mode` | `sh_coeffs` | Color encoding: `sh_coeffs` exports spherical harmonic coefficients, `rgb` exports plain RGB values. |
+
+<Note>
+  `ns-export gaussian-splat` only works with models trained using `splatfacto`. Use `ns-export pointcloud` for other model types.
+</Note>
+
+## Render video
+
+Nerfstudio can render video from a camera path you define in the viewer or from the command line.
+
+### Create a camera path in the viewer
+
+1. Open the viewer while training or load a checkpoint.
+2. Switch to the **RENDER** tab.
+3. Add camera keyframes by clicking **Add Camera** at your desired viewpoints.
+4. Adjust timing and interpolation, then click **Generate Command**.
+5. Copy and run the generated `ns-render` command.
+
+### Render from the CLI
+
+<Tabs>
+  <Tab title="Camera path">
+    Render along a camera path JSON file created in the viewer:
+
+    ```bash
+    ns-render camera-path \
+      --load-config outputs/.../config.yml \
+      --camera-path-filename camera_path.json \
+      --output-path renders/output.mp4
+    ```
+  </Tab>
+
+  <Tab title="Interpolated path">
+    Render along a smooth path interpolated between training camera positions:
+
+    ```bash
+    ns-render interpolate --load-config outputs/.../config.yml
+    ```
+  </Tab>
+
+  <Tab title="Spiral path">
+    Render a spiral path around the scene center:
+
+    ```bash
+    ns-render spiral --load-config outputs/.../config.yml
+    ```
+  </Tab>
+</Tabs>
+
+To see all rendering options:
+
+```bash
+ns-render --help
+```
+
+## Export camera poses
+
+To export the training and evaluation camera poses as JSON files (useful for integrating with other tools):
+
+```bash
+ns-export cameras --load-config CONFIG.yml --output-dir OUTPUT_DIR
+```
+
+This writes `transforms_train.json` and `transforms_eval.json` to the output directory.

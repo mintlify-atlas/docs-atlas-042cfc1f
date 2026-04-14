@@ -1,0 +1,226 @@
+---
+title: "Install Nerfstudio with conda, pip, Docker, or Pixi"
+description: "Set up a conda environment, install PyTorch with CUDA, tiny-cuda-nn, and Nerfstudio via pip, source, Docker, or Pixi on Linux or Windows."
+---
+
+Before you can train your first NeRF, you need to set up a Python environment with GPU-accelerated dependencies. This guide walks you through every installation path — from a quick `pip install` to a full Docker workflow — so you can choose the approach that fits your setup.
+
+## Prerequisites
+
+You need an NVIDIA GPU with CUDA drivers installed. Nerfstudio has been tested with **CUDA 11.7** and **CUDA 11.8**. Python **3.8 or newer** is required; conda is the recommended way to manage the environment.
+
+<Warning>
+Nerfstudio on Windows is less tested and more fragile than on Linux due to additional dependencies outside Nerfstudio's control. Installing on Linux (or under WSL2) is strongly recommended when possible.
+</Warning>
+
+## Create environment
+
+Create and activate a dedicated conda environment, then upgrade pip:
+
+```bash
+conda create --name nerfstudio -y python=3.8
+conda activate nerfstudio
+python -m pip install --upgrade pip
+```
+
+## Install dependencies
+
+### PyTorch
+
+If you have a previous PyTorch installation (older than 2.0.1), remove it first:
+
+```bash
+pip uninstall torch torchvision functorch tinycudann
+```
+
+Then install PyTorch and the CUDA toolkit. Choose the version that matches your system:
+
+<Tabs>
+  <Tab title="CUDA 11.8 (recommended)">
+    ```bash
+    pip install torch==2.1.2+cu118 torchvision==0.16.2+cu118 --extra-index-url https://download.pytorch.org/whl/cu118
+    ```
+
+    Install the CUDA toolkit via conda:
+
+    ```bash
+    conda install -c "nvidia/label/cuda-11.8.0" cuda-toolkit
+    ```
+  </Tab>
+  <Tab title="CUDA 11.7">
+    ```bash
+    pip install torch==2.0.1+cu117 torchvision==0.15.2+cu117 --extra-index-url https://download.pytorch.org/whl/cu117
+    ```
+
+    Install the CUDA toolkit via conda:
+
+    ```bash
+    conda install -c "nvidia/label/cuda-11.7.1" cuda-toolkit
+    ```
+  </Tab>
+</Tabs>
+
+### tiny-cuda-nn
+
+tiny-cuda-nn provides fast CUDA extensions used by hash-grid NeRF models. Install the PyTorch bindings after installing PyTorch and ninja:
+
+```bash
+pip install ninja git+https://github.com/NVlabs/tiny-cuda-nn/#subdirectory=bindings/torch
+```
+
+<Note>
+On Windows, omit `ninja` from the command: `pip install git+https://github.com/NVlabs/tiny-cuda-nn/#subdirectory=bindings/torch`
+</Note>
+
+## Install Nerfstudio
+
+<Tabs>
+  <Tab title="pip (stable)">
+    The easiest way to get a stable release:
+
+    ```bash
+    pip install nerfstudio
+    ```
+  </Tab>
+  <Tab title="From source (latest)">
+    Clone the repository and install in editable mode to track the latest development version:
+
+    ```bash
+    git clone https://github.com/nerfstudio-project/nerfstudio.git
+    cd nerfstudio
+    pip install --upgrade pip setuptools
+    pip install -e .
+    ```
+  </Tab>
+  <Tab title="Docker">
+    Pull the pre-built image from the GitHub Container Registry (replace `latest` with a specific version such as `1.1.3` if needed):
+
+    ```bash
+    docker pull ghcr.io/nerfstudio-project/nerfstudio:latest
+    ```
+
+    Or build from the repository Dockerfile:
+
+    ```bash
+    docker build --tag nerfstudio -f Dockerfile .
+    ```
+
+    To target only the CUDA architecture of your GPU (e.g., GeForce 30xx = compute capability 86):
+
+    ```bash
+    docker build \
+        --build-arg CUDA_ARCHITECTURES=86 \
+        --tag nerfstudio-86 \
+        --file Dockerfile .
+    ```
+
+    Run an interactive container, mounting your data directory and forwarding the viewer port:
+
+    ```bash
+    docker run --gpus all \
+                -u $(id -u) \
+                -v /folder/of/your/data:/workspace/ \
+                -v /home/<YOUR_USER>/.cache/:/home/user/.cache/ \
+                -p 7007:7007 \
+                --rm \
+                -it \
+                --shm-size=12gb \
+                ghcr.io/nerfstudio-project/nerfstudio:latest
+    ```
+
+    <Note>
+    The Docker image is based on `nvidia/cuda:11.8.0-devel-ubuntu22.04` and ships with Python 3.10. Everything outside a mounted folder is removed when the container exits — always write outputs to your mounted workspace.
+    </Note>
+  </Tab>
+  <Tab title="Pixi">
+    [Pixi](https://pixi.sh/latest/) is a fast conda-based package manager. It installs all dependencies including COLMAP, tiny-cuda-nn, and hloc in one step (Linux only for Nerfstudio).
+
+    Install Pixi:
+
+    ```bash
+    curl -fsSL https://pixi.sh/install.sh | bash
+    ```
+
+    Then clone and set up the environment:
+
+    ```bash
+    git clone https://github.com/nerfstudio-project/nerfstudio.git
+    cd nerfstudio
+    pixi run post-install
+    pixi shell
+    ```
+
+    Each time you open a new shell, navigate to the `nerfstudio` folder and run `pixi shell` to re-activate the environment.
+  </Tab>
+</Tabs>
+
+## Optional dependencies
+
+Enable tab completion in bash and zsh (re-run after updating Nerfstudio):
+
+```bash
+ns-install-cli
+```
+
+Install the generative features extra (Stable Diffusion support):
+
+```bash
+pip install nerfstudio[gen]
+```
+
+Install development and documentation packages:
+
+```bash
+pip install -e .[dev]
+pip install -e .[docs]
+```
+
+## Supported CUDA architectures in Docker
+
+The pre-built Docker image compiles tiny-cuda-nn for these GPU architectures:
+
+| GPU             | CUDA arch |
+| --------------- | --------- |
+| H100            | 90        |
+| 40X0            | 89        |
+| 30X0            | 86        |
+| A100            | 80        |
+| 20X0            | 75        |
+| TITAN V / V100  | 70        |
+| 10X0 / TITAN Xp | 61        |
+
+If your GPU is not in this table, set the `CUDA_ARCHITECTURES` build arg to your architecture's compute capability number.
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="ImportError: DLL load failed while importing _89_C">
+    This happens when tiny-cuda-nn was not compiled for your GPU's CUDA architecture. Reinstall with the architecture set explicitly (replace `XX` with your compute capability, e.g., `89` for a 4090):
+
+    ```bash
+    TCNN_CUDA_ARCHITECTURES=XX pip install git+https://github.com/NVlabs/tiny-cuda-nn/#subdirectory=bindings/torch
+    ```
+  </Accordion>
+  <Accordion title="tiny-cuda-nn: CUDA version mismatch">
+    You see: `The detected CUDA version mismatches the version that was used to compile PyTorch`. Reinstall PyTorch with the CUDA version matching your system — see the [PyTorch section](#install-dependencies) above.
+  </Accordion>
+  <Accordion title="(Windows) tiny-cuda-nn: No CUDA toolset found">
+    Confirm Visual Studio is installed and that CUDA Visual Studio integration is enabled. If the CUDA installer ran before Visual Studio, copy the four MSBuild extension files from `C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v11.8\extras\visual_studio_integration\MSBuildExtensions` into your Visual Studio BuildCustomizations folder.
+  </Accordion>
+  <Accordion title="Installation errors: File 'setup.py' not found">
+    Upgrade pip to the latest version:
+
+    ```bash
+    python -m pip install --upgrade pip
+    ```
+  </Accordion>
+  <Accordion title="Runtime errors: 'len(sources) > 0' or ctype NoneType">
+    Set the CUDA path environment variables so the compiler can find your CUDA installation:
+
+    ```bash
+    export CUDA_HOME=/usr/local/cuda
+    export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/usr/local/cuda/lib64:/usr/local/cuda/extras/CUPTI/lib64
+    export PATH=$PATH:$CUDA_HOME/bin
+    ```
+  </Accordion>
+</AccordionGroup>

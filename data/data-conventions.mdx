@@ -1,0 +1,189 @@
+---
+title: "Nerfstudio transforms.json format and camera conventions"
+description: "Learn the transforms.json schema, camera coordinate system, distortion parameters, depth fields, and mask fields that Nerfstudio uses natively."
+---
+
+Nerfstudio stores dataset metadata in a file called `transforms.json`. This format is similar to [Instant-NGP's](https://github.com/NVlabs/instant-ngp) format and is the output produced by `ns-process-data`. Understanding it lets you bring custom data or integrate Nerfstudio with other tooling.
+
+## Coordinate conventions
+
+### Camera space
+
+Nerfstudio follows the OpenGL / Blender convention (which is also the original NeRF convention). The axes are:
+
+- **+X** — right
+- **+Y** — up
+- **+Z** — pointing backward, away from the camera
+- **−Z** — look-at direction
+
+Other tools such as COLMAP and OpenCV flip the Y and Z axes relative to this convention while keeping +X the same. If you import data from COLMAP you must transform the poses accordingly — `ns-process-data` handles this automatically.
+
+### World space
+
+The world space up vector is **+Z**. The XY plane is parallel to the ground. In the Nerfstudio viewer, the red, green, and blue axis indicators correspond to X, Y, and Z respectively.
+
+### Pixel coordinates
+
+Nerfstudio treats pixel coordinates as **pixel centers**. A ray for pixel `(0, 0)` passes through the center of the top-left pixel. This follows graphics convention and differs from OpenCV, where pixel coordinates are at the corners.
+
+## Dataset format
+
+### Minimal example
+
+```json
+{
+  "camera_model": "OPENCV",
+  "fl_x": 1072.0,
+  "fl_y": 1068.0,
+  "cx": 1504.0,
+  "cy": 1000.0,
+  "w": 3008,
+  "h": 2000,
+  "k1": 0.0312,
+  "k2": 0.0051,
+  "p1": -6.47e-5,
+  "p2": -1.37e-7,
+  "frames": [
+    {
+      "file_path": "images/frame_00001.jpeg",
+      "transform_matrix": [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0]
+      ]
+    }
+  ]
+}
+```
+
+### Camera intrinsics
+
+Intrinsics can be defined at the top level of the file (shared across all frames) or per frame inside the `frames` array. If you define a field (for example `fl_x`) per frame, every frame must include it.
+
+| Field | Description |
+| :-- | :-- |
+| `camera_model` | Camera distortion model: `OPENCV` or `OPENCV_FISHEYE` |
+| `fl_x` | Focal length along X, in pixels |
+| `fl_y` | Focal length along Y, in pixels |
+| `cx` | Principal point X, in pixels |
+| `cy` | Principal point Y, in pixels |
+| `w` | Image width, in pixels |
+| `h` | Image height, in pixels |
+
+Per-frame intrinsics example:
+
+```json
+{
+  "frames": [
+    { "fl_x": 1234 }
+  ]
+}
+```
+
+<Note>
+Per-frame `camera_model` is not supported. Set `camera_model` only at the top level.
+</Note>
+
+### Distortion parameters
+
+The distortion model is selected by `camera_model`. Use `OPENCV` for standard wide-angle lenses and `OPENCV_FISHEYE` for fisheye lenses.
+
+| Parameter | Used by | Description |
+| :-- | :-- | :-- |
+| `k1` | `OPENCV`, `OPENCV_FISHEYE` | First radial distortion coefficient |
+| `k2` | `OPENCV`, `OPENCV_FISHEYE` | Second radial distortion coefficient |
+| `k3` | `OPENCV_FISHEYE` | Third radial distortion coefficient |
+| `k4` | `OPENCV_FISHEYE` | Fourth radial distortion coefficient |
+| `p1` | `OPENCV` | First tangential distortion coefficient |
+| `p2` | `OPENCV` | Second tangential distortion coefficient |
+
+Full example with fisheye distortion parameters:
+
+```json
+{
+  "camera_model": "OPENCV_FISHEYE",
+  "fl_x": 1072.0,
+  "fl_y": 1068.0,
+  "cx": 1504.0,
+  "cy": 1000.0,
+  "w": 3008,
+  "h": 2000,
+  "k1": 0.0312,
+  "k2": 0.0051,
+  "k3": 0.0006,
+  "k4": 0.0001,
+  "frames": []
+}
+```
+
+### Camera extrinsics
+
+Each entry in `frames` must include a `file_path` and a `transform_matrix`. The matrix is a 4×4 camera-to-world transform in the OpenGL convention described above.
+
+The first three columns define the camera orientation (+X, +Y, +Z axes), and the fourth column defines the camera origin in world space. The last row `[0, 0, 0, 1]` is the homogeneous row.
+
+```json
+{
+  "frames": [
+    {
+      "file_path": "images/frame_00001.jpeg",
+      "transform_matrix": [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0]
+      ]
+    }
+  ]
+}
+```
+
+The identity matrix above places the camera at the world origin looking in the −Z direction with no rotation.
+
+### Depth images
+
+To enable depth supervision, add `depth_file_path` to each frame:
+
+```json
+{
+  "frames": [
+    {
+      "file_path": "images/frame_00001.jpeg",
+      "transform_matrix": [...],
+      "depth_file_path": "depth/0001.png"
+    }
+  ]
+}
+```
+
+Depth images must be 16-bit or 32-bit and stored in **millimeters** (consistent with [Polyform](https://github.com/PolyCam/polyform)). A zero value is treated as unknown depth. Nerfstudio resizes depth images to match the RGB image dimensions by default.
+
+You can change the unit scale by setting `depth_unit_scale_factor` in `NerfstudioDataParserConfig`.
+
+### Masks
+
+Masks let you exclude regions of training images (for example, moving people) from the loss:
+
+```json
+{
+  "frames": [
+    {
+      "file_path": "images/frame_00001.jpeg",
+      "transform_matrix": [...],
+      "mask_path": "masks/mask.jpeg"
+    }
+  ]
+}
+```
+
+<Warning>
+The current masking implementation is memory-inefficient and can cause large memory allocations. Use it with caution on datasets with many or large images.
+</Warning>
+
+Mask requirements:
+
+- Single channel, black-and-white only
+- Same resolution as the training image
+- Black pixels mark regions to ignore during training
+- If any frame has a mask, all frames must have a mask

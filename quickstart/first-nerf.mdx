@@ -1,0 +1,170 @@
+---
+title: "Train your first NeRF: download data and run ns-train"
+description: "Download a sample dataset, train a Nerfacto model with ns-train, monitor progress in the viewer, resume from checkpoints, and export video or point clouds."
+---
+
+This guide takes you from a fresh Nerfstudio installation to a trained NeRF model. You will download a sample dataset, launch training, watch the scene reconstruct in real time in the browser-based viewer, and learn how to resume training or switch to a different model.
+
+## Step-by-step training walkthrough
+
+<Steps>
+  <Step title="Download sample data">
+    Use the built-in downloader to fetch the `poster` capture from the Nerfstudio dataset collection:
+
+    ```bash
+    ns-download-data nerfstudio --capture-name=poster
+    ```
+
+    This places the data in `data/nerfstudio/poster` relative to your current working directory.
+  </Step>
+
+  <Step title="Train the Nerfacto model">
+    Nerfacto is the recommended model for real-world scenes. Point `ns-train` at the downloaded data:
+
+    ```bash
+    ns-train nerfacto --data data/nerfstudio/poster
+    ```
+
+    Training progress appears in the terminal as a table:
+
+    ```text
+    Step (% Done)       Train Iter (time)    ETA (time)           Train Rays / Sec
+    -----------------------------------------------------------------------------------
+    610 (0.61%)         115.968 ms           3 h, 12 m, 6 s       72.68 K
+    620 (0.62%)         115.908 ms           3 h, 11 m, 58 s      72.72 K
+    ```
+
+    Each row shows the current step, wall time per iteration, estimated time remaining, and training throughput.
+  </Step>
+
+  <Step title="Open the real-time viewer">
+    Near the top of the terminal output you will see a URL such as `http://localhost:7007`. Click or navigate to that link to open the web-based viewer. The scene builds in real time as training progresses.
+
+    <Note>
+    If you are training on a remote machine, you need to forward port 7007 before opening the link. Run the following command from your local machine:
+
+    ```bash
+    ssh -L 7007:127.0.0.1:7007 <username>@<training-host-ip>
+    ```
+
+    You can then open `http://localhost:7007` in your local browser. If port 7007 is already in use, pass `--viewer.websocket-port <port>` to `ns-train` to change it.
+    </Note>
+  </Step>
+</Steps>
+
+## Resume from checkpoint
+
+If training is interrupted or you want to continue from a saved model, pass the path to the `nerfstudio_models` output directory:
+
+```bash
+ns-train nerfacto --data data/nerfstudio/poster --load-dir {outputs/.../nerfstudio_models}
+```
+
+Replace `{outputs/.../nerfstudio_models}` with the actual path printed by the training run.
+
+## Training other models
+
+Nerfstudio ships several models beyond Nerfacto. For example, to train the original vanilla NeRF:
+
+```bash
+ns-train vanilla-nerf --data DATA_PATH
+```
+
+To see all available models, run:
+
+```bash
+ns-train --help
+```
+
+To see every configurable argument for a specific model:
+
+```bash
+ns-train nerfacto --help
+```
+
+Data parser options appear at the end of the command. For example, to inspect arguments for the default Nerfstudio data parser:
+
+```bash
+ns-train nerfacto nerfstudio-data --help
+```
+
+## Experiment tracking
+
+Nerfstudio supports four ways to monitor training. Append `--vis` to choose one or combine them:
+
+```bash
+ns-train nerfacto --data data/nerfstudio/poster --vis viewer
+ns-train nerfacto --data data/nerfstudio/poster --vis tensorboard
+ns-train nerfacto --data data/nerfstudio/poster --vis wandb
+ns-train nerfacto --data data/nerfstudio/poster --vis comet
+ns-train nerfacto --data data/nerfstudio/poster --vis viewer+wandb
+ns-train nerfacto --data data/nerfstudio/poster --vis viewer+tensorboard
+```
+
+<Tip>
+The real-time viewer works only with fast models such as Nerfacto and Instant-NGP. For slower methods like vanilla NeRF, use `tensorboard`, `wandb`, or `comet` to track training metrics instead.
+</Tip>
+
+## Evaluate a trained model
+
+Calculate PSNR and other metrics and write them to a JSON file:
+
+```bash
+ns-eval --load-config={PATH_TO_CONFIG} --output-path=output.json
+```
+
+## Export results
+
+Once training is complete, you can render a video or export a point cloud.
+
+### Render video
+
+Create a camera path in the viewer's **RENDER** tab (see the [viewer guide](/quickstart/viewer) for a full walkthrough), then run the command the viewer provides, or explore all rendering options with:
+
+```bash
+ns-render --help
+```
+
+To render a camera path you have already created:
+
+```bash
+ns-render camera-path --load-config {outputs/.../config.yml}
+```
+
+### Export point cloud
+
+Navigate to the **EXPORT** tab in the viewer, select **POINT CLOUD**, configure the settings, and run the command shown at the bottom of the panel. Alternatively, use the CLI directly:
+
+```bash
+ns-export pointcloud --help
+```
+
+## Multi-GPU training
+
+Nerfstudio uses PyTorch Distributed Data Parallel (DDP) for multi-GPU training. Set `--machine.num-devices` and `CUDA_VISIBLE_DEVICES` to control which GPUs to use:
+
+<CodeGroup>
+
+```bash 1 GPU
+export CUDA_VISIBLE_DEVICES=0
+ns-train nerfacto-big \
+  --machine.num-devices 1 \
+  --pipeline.datamanager.train-num-rays-per-batch 4096 \
+  --data data/nerfstudio/aspen
+```
+
+```bash 2 GPUs
+export CUDA_VISIBLE_DEVICES=0,1
+ns-train nerfacto --vis viewer+wandb \
+  --machine.num-devices 2 \
+  --pipeline.datamanager.train-num-rays-per-batch 4096 \
+  --data data/nerfstudio/aspen
+```
+
+</CodeGroup>
+
+Download the aspen scene before running the multi-GPU examples:
+
+```bash
+ns-download-data nerfstudio --capture-name=aspen
+```

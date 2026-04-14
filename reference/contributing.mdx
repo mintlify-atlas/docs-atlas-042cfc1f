@@ -1,0 +1,119 @@
+---
+title: "How to contribute to the Nerfstudio open-source project"
+description: "Set up a dev environment with pip install -e .[dev], run the Ruff linter and pytest tests, and open a pull request to the Nerfstudio GitHub repository."
+---
+
+Nerfstudio welcomes community contributions of all sizes — bug fixes, new NeRF methods, additional dataset support, and documentation improvements are all valued. Before starting a larger feature, open an issue or reach out in the `#contributing` channel on [Discord](https://discord.gg/uMbNqcraFc) so the team can confirm the work aligns with the project's direction.
+
+## Development setup
+
+<Steps>
+  <Step title="Fork and clone the repository">
+    Fork [nerfstudio-project/nerfstudio](https://github.com/nerfstudio-project/nerfstudio) on GitHub, then clone your fork locally.
+
+    ```bash
+    git clone https://github.com/<your-username>/nerfstudio.git
+    cd nerfstudio
+    ```
+  </Step>
+
+  <Step title="Install in editable mode with dev dependencies">
+    The `dev` extra installs the linter, test runner, type checker, and pre-commit.
+
+    ```bash
+    pip install -e ".[dev]"
+    ```
+
+    To also build the documentation locally, install the `docs` extra:
+
+    ```bash
+    pip install -e ".[docs]"
+    ```
+  </Step>
+
+  <Step title="Register the pre-commit hooks">
+    Pre-commit hooks run the linter and formatter automatically before each commit.
+
+    ```bash
+    pre-commit install
+    ```
+  </Step>
+</Steps>
+
+## Code style
+
+Nerfstudio uses [Ruff](https://docs.astral.sh/ruff/) for both linting and formatting, and [Pyright](https://github.com/microsoft/pyright) for static type checking. Docstrings follow the [Google style](https://google.github.io/styleguide/pyguide.html).
+
+**Check and fix linting issues:**
+
+```bash
+ruff check .
+```
+
+**Format the codebase:**
+
+```bash
+ruff format .
+```
+
+The Ruff configuration in `pyproject.toml` sets a line length of 120 and enables `pycodestyle`, `Pyflakes`, `isort`, and a subset of Pylint rules. The pre-commit hook runs both `ruff check` and `ruff format` for you on every commit.
+
+<Note>
+  All checks must pass before a pull request will be reviewed. Running `ns-dev-test` locally (see below) replicates every check that runs in CI.
+</Note>
+
+## Running tests
+
+The test suite uses [pytest](https://docs.pytest.org/) with [pytest-xdist](https://pytest-xdist.readthedocs.io/) for parallel execution. The default configuration (in `pyproject.toml`) runs four workers and enables jaxtyping shape checks.
+
+```bash
+pytest tests/
+```
+
+The full pre-commit + lint + type-check + test cycle is available via:
+
+```bash
+ns-dev-test
+```
+
+This command performs formatting and linting, Pyright type checking, pytest, a documentation build, and adds any missing license headers.
+
+<Warning>
+  Pull requests will not be merged until all `ns-dev-test` checks pass. Running the command locally before pushing avoids failed CI runs.
+</Warning>
+
+## Pull request process
+
+<Steps>
+  <Step title="Create a branch">
+    Branch from `main` using a descriptive name.
+
+    ```bash
+    git checkout -b fix/my-bug-description
+    ```
+  </Step>
+
+  <Step title="Make your changes and run checks">
+    Edit code, add tests where appropriate, then run:
+
+    ```bash
+    ns-dev-test
+    ```
+  </Step>
+
+  <Step title="Open a pull request to main">
+    Push your branch and open a PR against `nerfstudio-project/nerfstudio:main`. Fill in the PR template, link any related issues, and describe what changed and why.
+  </Step>
+</Steps>
+
+<Tip>
+  Bug fixes and documentation improvements do not require prior discussion. For larger features, open a GitHub issue or post in `#contributing` on Discord before investing significant time.
+</Tip>
+
+## Adding a new method
+
+If you want to contribute a new NeRF method, see the [custom method guide](/developer/new-methods). The recommended workflow keeps your research code in a separate repository that imports nerfstudio as a dependency and registers itself via a `pyproject.toml` entrypoint — no fork required. You can also contribute the method back to the core repository as a PR once it is stable.
+
+## Community and code of conduct
+
+All participants are expected to follow the [Contributor Covenant Code of Conduct](https://github.com/nerfstudio-project/nerfstudio/blob/main/CODE_OF_CONDUCT.md). The primary community space is the [Nerfstudio Discord](https://discord.gg/uMbNqcraFc), where you can ask questions, share results, and coordinate with maintainers in the `#contributing` channel.

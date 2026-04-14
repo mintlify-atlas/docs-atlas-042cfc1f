@@ -1,0 +1,152 @@
+---
+title: "Integrate your method with the Nerfstudio web viewer"
+description: "The Nerfstudio viewer runs in your browser via Viser. Learn how to connect, configure ports, add GUI controls, and use standalone viewer mode."
+---
+
+The Nerfstudio viewer is a real-time web application powered by [Viser](https://github.com/nerfstudio-project/viser), which uses ThreeJS under the hood and is packaged as a React application. During training, a WebSocket server runs on your machine and the browser client connects to it. The hosted viewer at [viewer.nerf.studio](https://viewer.nerf.studio/) requires no local installation.
+
+## Connecting during training
+
+Pass `--vis viewer` to any `ns-train` command to start the viewer server alongside training:
+
+```bash
+ns-train nerfacto --vis viewer --data DATA_DIR
+```
+
+The terminal will print a URL you can open in your browser. By default the WebSocket server listens on port `7007`.
+
+## Viewer port configuration
+
+Override the default port with `--viewer.websocket-port`:
+
+```bash
+ns-train nerfacto --vis viewer --viewer.websocket-port 7008 --data DATA_DIR
+```
+
+## Remote access via SSH port forwarding
+
+When training on a remote machine, forward the viewer port to your local machine:
+
+```bash
+ssh -L 7007:localhost:7007 user@remote-host
+```
+
+Then open `https://viewer.nerf.studio/` and connect to `ws://localhost:7007`.
+
+## Standalone viewer mode
+
+To inspect a saved checkpoint without resuming training, use `ns-viewer`:
+
+```bash
+ns-viewer --load-config outputs/poster/nerfacto/2024-01-15_120000/config.yml
+```
+
+This starts the viewer server and renders on demand, without running any training steps.
+
+## Custom GUI controls
+
+You can add interactive controls to the viewer from any `nn.Module` that lives inside the `Pipeline`. Define viewer elements as class variables and the viewer will discover them automatically, grouping them into folders based on the module hierarchy.
+
+### Available element types
+
+```python
+from nerfstudio.viewer.viewer_elements import (
+    ViewerButton,
+    ViewerCheckbox,
+    ViewerDropdown,
+    ViewerNumber,
+    ViewerRGB,
+    ViewerSlider,
+    ViewerText,
+    ViewerVec3,
+)
+
+
+class MyModel(Model):
+    def __init__(self):
+        self.btn   = ViewerButton(name="My Button", cb_hook=self.handle_btn)
+        self.num   = ViewerNumber(name="Number", default_value=1.0)
+        self.chk   = ViewerCheckbox(name="Checkbox", default_value=False)
+        self.drop  = ViewerDropdown(name="Dropdown", default_value="A", options=["A", "B"])
+        self.slide = ViewerSlider(name="Slider", default_value=0.5, min_value=0.0, max_value=1.0)
+        self.txt   = ViewerText(name="Text", default_value="Hello World")
+        self.vec   = ViewerVec3(name="3D Vector", default_value=(0.1, 0.7, 0.1))
+```
+
+### Reading values
+
+Access the `.value` attribute to read the current value. Store it at the start of a forward pass because values can change asynchronously.
+
+```python
+def get_outputs(self, ray):
+    slider_val = self.slide.value  # snapshot once; safe to use throughout
+    ...
+```
+
+### Callbacks
+
+Register a callback to react to value changes:
+
+```python
+def on_change(handle: ViewerCheckbox) -> None:
+    self.config.use_feature = handle.value
+
+self.chk = ViewerCheckbox(
+    name="Enable feature",
+    default_value=False,
+    cb_hook=on_change,
+)
+```
+
+### Writing values from Python
+
+Write to a viewer element to track values without needing tensorboard or print statements:
+
+```python
+self.num.value = current_loss
+```
+
+<Warning>
+  Viewer element values can change asynchronously with respect to the model's `forward()` call. Condition on `self.training` if you need to apply effects only during rendering and not during training forward passes.
+</Warning>
+
+## Python viewer control
+
+`ViewerControl` gives you programmatic access to the camera and scene from inside a model. Instantiate it as a class variable in any `nn.Module` within the `Pipeline`.
+
+```python
+from nerfstudio.viewer.viewer_elements import ViewerControl, ViewerButton, ViewerClick
+
+class MyModel(nn.Module):
+    def __init__(self):
+        self.viewer_control = ViewerControl()
+
+        # Read the current camera
+        def on_button(button):
+            camera = self.viewer_control.get_camera(width=800, height=600)
+            if camera is None:
+                return  # viewer not connected yet
+            extrinsics = camera.camera_to_worlds[0, ...]  # 3x4 matrix
+            ray_bundle = camera.generate_rays(camera_indices=0)
+
+        self.btn = ViewerButton(name="Capture Camera", cb_hook=on_button)
+
+        # Move the camera
+        def aim_at_origin(button):
+            self.viewer_control.set_pose(
+                position=(1, 1, 1), look_at=(0, 0, 0), instant=False
+            )
+
+        self.aim_btn = ViewerButton(name="Aim at Origin", cb_hook=aim_at_origin)
+
+        # Listen for click events in the scene
+        def on_click(click: ViewerClick):
+            print(f"Click at {click.origin} towards {click.direction}")
+            self.viewer_control.unregister_pointer_cb()
+
+        self.viewer_control.register_pointer_cb("click", on_click)
+```
+
+<Note>
+  The viewer supports one active scene pointer callback at a time. Registering a new one automatically removes the previous one. Use `removed_cb` to restore UI state if needed.
+</Note>

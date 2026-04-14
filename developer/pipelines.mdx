@@ -1,0 +1,292 @@
+---
+title: "Extend Nerfstudio pipelines, models, and data components"
+description: "Learn the modular Trainer → Pipeline → Model + DataManager architecture and how to write custom models, fields, data managers, and data parsers."
+---
+
+Nerfstudio decomposes NeRF training into a hierarchy of swappable components. The `Trainer` drives the training loop, delegating data fetching and loss computation to the `Pipeline`. The `Pipeline` owns a `DataManager` (which loads and batches data) and a `Model` (which produces outputs and losses). Each of those components can be replaced independently, so most new methods only need to touch one or two layers.
+
+## Architecture overview
+
+```
+Trainer
+└── Pipeline
+    ├── DataManager
+    │   └── DataParser  →  DataparserOutputs  →  Dataset  →  DataLoader
+    └── Model
+        └── Field(s)
+```
+
+The `Pipeline` is the glue layer. It calls `DataManager.next_train()` to get a `RayBundle` and a ground-truth batch, feeds them to the `Model`, and returns the loss dictionaries back to the `Trainer`. The actual implementation from `base_pipeline.py`:
+
+```python
+@profiler.time_function
+def get_train_loss_dict(self, step: int):
+    ray_bundle, batch = self.datamanager.next_train(step)
+    model_outputs = self._model(ray_bundle)
+    metrics_dict = self.model.get_metrics_dict(model_outputs, batch)
+    loss_dict = self.model.get_loss_dict(model_outputs, batch, metrics_dict)
+    return model_outputs, loss_dict, metrics_dict
+```
+
+## Custom Model
+
+A `Model` takes regions of space described by `RayBundle` objects, samples points along rays, and returns rendered values. Subclass `Model` and implement the following methods.
+
+```python
+class Model:
+    config: ModelConfig
+    """Set the model config so that Python gives you typed autocomplete."""
+
+    def populate_modules(self):
+        """Set the fields and modules: samplers, colliders, renderers, losses, metrics."""
+
+    def get_param_groups(self) -> Dict[str, List[Parameter]]:
+        """Return parameter groups for the optimizer."""
+
+    def get_training_callbacks(
+        self, training_callback_attributes: TrainingCallbackAttributes
+    ) -> List[TrainingCallback]:
+        """Return training callbacks, e.g. updating a density grid."""
+
+    def get_outputs(self, ray_bundle: RayBundle):
+        """Process a RayBundle and return RayOutputs for each ray."""
+
+    def get_metrics_dict(self, outputs, batch):
+        """Return metrics for comet/wandb/tensorboard."""
+
+    def get_loss_dict(self, outputs, batch, metrics_dict=None):
+        """Return a dictionary of losses to be summed."""
+
+    def get_image_metrics_and_images(
+        self, outputs: Dict[str, torch.Tensor], batch: Dict[str, torch.Tensor]
+    ) -> Tuple[Dict[str, float], Dict[str, torch.Tensor]]:
+        """Return images and metrics for visualization."""
+```
+
+Every model has a paired config dataclass. The `_target` field tells the config system which class to instantiate. Any field you add to the config automatically becomes a CLI flag.
+
+```python
+"""nerfstudio/models/nerfacto.py"""
+
+@dataclass
+class NerfactoModelConfig(ModelConfig):
+    """Nerfacto Model Config"""
+
+    _target: Type = field(default_factory=lambda: NerfactoModel)
+    near_plane: float = 0.05
+    """How far along the ray to start sampling."""
+    far_plane: float = 1000.0
+    """How far along the ray to stop sampling."""
+    background_color: Literal["background", "last_sample"] = "last_sample"
+    """Whether to randomize the background color."""
+    num_nerf_samples_per_ray: int = 64
+    """Number of samples per ray for the nerf network."""
+
+
+class NerfactoModel(Model):
+    config: NerfactoModelConfig
+
+    def populate_modules(self):
+        self.field = TCNNNerfactoField(
+            self.scene_box.aabb,
+            num_images=self.num_train_data,
+            use_average_appearance_embedding=self.config.use_average_appearance_embedding,
+        )
+        self.renderer_rgb = RGBRenderer(background_color=self.config.background_color)
+        self.renderer_accumulation = AccumulationRenderer()
+        self.renderer_depth = DepthRenderer()
+```
+
+## Custom Field
+
+A `Field` maps a region of space to a quantity — most commonly (position, direction) → (density, color). Subclass `Field` and implement `get_density` and `get_outputs`.
+
+```python
+class Field(nn.Module):
+    """Base class for fields."""
+
+    @abstractmethod
+    def get_density(
+        self, ray_samples: RaySamples
+    ) -> Tuple[TensorType[..., 1], TensorType[..., "num_features"]]:
+        """Compute densities and intermediate features at sampled locations."""
+
+    @abstractmethod
+    def get_outputs(
+        self, ray_samples: RaySamples, density_embedding: Optional[TensorType] = None
+    ) -> Dict[FieldHeadNames, TensorType]:
+        """Compute output quantities (e.g., color) conditioned on density embedding."""
+
+    def forward(self, ray_samples: RaySamples):
+        density, density_embedding = self.get_density(ray_samples)
+        field_outputs = self.get_outputs(ray_samples, density_embedding=density_embedding)
+        field_outputs[FieldHeadNames.DENSITY] = density
+        return field_outputs
+```
+
+The built-in `FieldHeadNames` enum covers the most common output types:
+
+```python
+class FieldHeadNames(Enum):
+    RGB = "rgb"
+    SH = "sh"
+    DENSITY = "density"
+    UNCERTAINTY = "uncertainty"
+    TRANSIENT_RGB = "transient_rgb"
+    TRANSIENT_DENSITY = "transient_density"
+    SEMANTICS = "semantics"
+```
+
+<Tip>
+  If you only need volumetric density from a field (for proposal networks, for example), use the `density_fn` helper rather than calling `forward` directly.
+</Tip>
+
+## Custom DataManager
+
+A `DataManager` batches data and returns it to the `Pipeline`. Implement three abstract methods:
+
+```python
+class DataManager(nn.Module):
+
+    @abstractmethod
+    def next_train(self, step: int) -> Tuple[Union[RayBundle, Cameras], Dict]:
+        """Return the next batch of training data."""
+
+    @abstractmethod
+    def next_eval(self, step: int) -> Tuple[Union[RayBundle, Cameras], Dict]:
+        """Return the next batch of eval data."""
+
+    @abstractmethod
+    def next_eval_image(self, step: int) -> Tuple[int, RayBundle, Dict]:
+        """Return the next full eval image."""
+```
+
+For most methods, `VanillaDataManager` is sufficient. The built-in implementation samples images, then pixels, and generates `RayBundle` objects:
+
+```python
+def next_train(self, step: int) -> Tuple[RayBundle, Dict]:
+    self.train_count += 1
+    image_batch = next(self.iter_train_image_dataloader)
+    batch = self.train_pixel_sampler.sample(image_batch)
+    ray_indices = batch["indices"]
+    ray_bundle = self.train_ray_generator(ray_indices)
+    return ray_bundle, batch
+```
+
+To add extra data (such as CLIP features), subclass `VanillaDataManager` and override `next_train`, or use the `custom_ray_processor` API if you need parallel dataloading.
+
+<AccordionGroup>
+  <Accordion title="VanillaDataManagerConfig fields">
+
+```python
+@dataclass
+class VanillaDataManagerConfig(InstantiateConfig):
+    _target: Type = field(default_factory=lambda: VanillaDataManager)
+    dataparser: AnnotatedDataParserUnion = BlenderDataParserConfig()
+    """Dataparser used to unpack the data."""
+    train_num_rays_per_batch: int = 1024
+    """Number of rays per training batch."""
+    train_num_images_to_sample_from: int = -1
+    """Images to sample per training iteration (-1 = all)."""
+    eval_num_rays_per_batch: int = 1024
+    """Number of rays per eval batch."""
+    eval_num_images_to_sample_from: int = -1
+    """Images to sample per eval iteration (-1 = all)."""
+    camera_optimizer: CameraOptimizerConfig = CameraOptimizerConfig()
+    """Camera pose optimizer used during training."""
+```
+
+  </Accordion>
+</AccordionGroup>
+
+## Custom DataParser
+
+A `DataParser` converts a raw dataset into the `DataparserOutputs` format that the `DataManager` expects. Implement `_generate_dataparser_outputs`:
+
+```python
+@dataclass
+class DataparserOutputs:
+    image_filenames: List[Path]
+    cameras: Cameras
+    alpha_color: Optional[TensorType[3]] = None
+    scene_box: SceneBox = SceneBox()
+    mask_filenames: Optional[List[Path]] = None
+    metadata: Dict[str, Any] = to_immutable_dict({})
+    dataparser_transform: TensorType[3, 4] = torch.eye(4)[:3, :]
+    dataparser_scale: float = 1.0
+
+@dataclass
+class DataParser:
+
+    @abstractmethod
+    def _generate_dataparser_outputs(self, split: str = "train") -> DataparserOutputs:
+        """Return DataparserOutputs for the given split (train/test)."""
+```
+
+A minimal implementation for the Nerfstudio data format:
+
+```python
+@dataclass
+class NerfstudioDataParserConfig(DataParserConfig):
+    _target: Type = field(default_factory=lambda: Nerfstudio)
+    data: Path = Path("data/nerfstudio/poster")
+    scale_factor: float = 1.0
+    downscale_factor: Optional[int] = None
+    scene_scale: float = 1.0
+    orientation_method: Literal["pca", "up", "vertical", "none"] = "up"
+    train_split_fraction: float = 0.9
+
+
+@dataclass
+class Nerfstudio(DataParser):
+    config: NerfstudioDataParserConfig
+
+    def _generate_dataparser_outputs(self, split="train"):
+        meta = load_from_json(self.config.data / "transforms.json")
+        image_filenames = []
+        poses = []
+        # ... load images and poses from meta ...
+        return DataparserOutputs(
+            image_filenames=image_filenames,
+            cameras=cameras,
+            scene_box=scene_box,
+        )
+```
+
+## Wiring everything into a TrainerConfig
+
+Use `VanillaPipelineConfig` to compose your custom components into a full training configuration:
+
+```python
+"""nerfstudio/configs/method_configs.py"""
+
+method_configs["nerfacto"] = TrainerConfig(
+    method_name="nerfacto",
+    pipeline=VanillaPipelineConfig(
+        datamanager=VanillaDataManagerConfig(
+            dataparser=NerfstudioDataParserConfig(),
+        ),
+        model=NerfactoModelConfig(eval_num_rays_per_chunk=1 << 14),
+    ),
+    optimizers={
+        "proposal_networks": {
+            "optimizer": AdamOptimizerConfig(lr=1e-2, eps=1e-15),
+            "scheduler": None,
+        },
+        "fields": {
+            "optimizer": AdamOptimizerConfig(lr=1e-2, eps=1e-15),
+            "scheduler": None,
+        },
+    },
+)
+```
+
+`VanillaPipelineConfig` is defined in `nerfstudio/pipelines/base_pipeline.py`:
+
+```python
+@dataclass
+class VanillaPipelineConfig(InstantiateConfig):
+    _target: Type = field(default_factory=lambda: VanillaPipeline)
+    datamanager: DataManagerConfig = field(default_factory=DataManagerConfig)
+    model: ModelConfig = field(default_factory=ModelConfig)
+```

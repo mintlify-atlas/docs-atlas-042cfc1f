@@ -1,0 +1,164 @@
+---
+title: "Download and train on existing NeRF benchmark datasets"
+description: "Use ns-download-data to fetch benchmark datasets including Blender, Nerfstudio, D-NeRF, EyefulTower, and more, then train directly with ns-train."
+---
+
+Nerfstudio ships with built-in support for several well-known NeRF benchmark datasets. The `ns-download-data` command fetches any of them in one step, placing the data in a format that `ns-train` can consume immediately — no preprocessing required.
+
+## Download datasets
+
+Use `ns-download-data` followed by the dataset name. Most datasets let you specify individual scenes with `--capture-name`:
+
+```bash
+# Download a single scene from the Nerfstudio dataset
+ns-download-data nerfstudio --capture-name poster
+
+# Download the full Blender synthetic dataset (all 8 scenes)
+ns-download-data blender
+
+# Download a single Blender scene
+ns-download-data blender --capture-name lego
+
+# Download the Nerfstudio paper subset
+ns-download-data nerfstudio --capture-name nerfstudio-dataset
+
+# Download the full D-NeRF dataset of dynamic synthetic scenes
+ns-download-data dnerf
+```
+
+<Tip>
+Run `ns-download-data --help` to see all available dataset names, or add `--help` after a dataset name (e.g., `ns-download-data nerfstudio --help`) to see which `--capture-name` values are valid.
+</Tip>
+
+## Train on downloaded data
+
+After downloading, point `ns-train` directly at the data folder:
+
+```bash
+ns-train nerfacto --data data/nerfstudio/poster
+```
+
+The data folder path follows the pattern `data/{dataset}/{capture-name}` relative to your working directory.
+
+## Available datasets
+
+The table below summarises the built-in datasets. Synthetic scenes use computer-generated images; real scenes use photographs.
+
+| Dataset | Synthetic | Real | Scenes | Notes |
+| :-- | :--: | :--: | :--: | :-- |
+| Blender | ✔ | | 8 | Classic NeRF objects (lego, chair, drums, …) |
+| D-NeRF | ✔ | | 8 | Dynamic scenes for deformable NeRF methods |
+| EyefulTower | | ✔ | 11 | High-resolution room-scale captures, LDR + HDR |
+| Mill 19 | | ✔ | 2 | Large outdoor scenes |
+| NeRF-OSR | | ✔ | 9 | Outdoor scenes with varying illumination |
+| Nerfstudio | | ✔ | 18 | Diverse real captures from the Nerfstudio paper |
+| PhotoTourism | | ✔ | 10 | Landmark scenes with internet photos |
+| Record3D | | ✔ | 1 | iPhone LiDAR capture |
+| SDFStudio | ✔ | ✔ | 45 | Scenes for SDF-based methods |
+| sitcoms3D | | ✔ | 10 | Indoor scenes from TV show footage |
+
+### Scene size and resolution
+
+The datasets span a wide range of image counts and resolutions. The tables below place each dataset into coarse buckets to help you choose an appropriate one for your use case.
+
+**Number of RGB images per scene**
+
+| Dataset | < 250 | 250 – 999 | 1 000 – 3 999 | ≥ 4 000 |
+| :-- | :--: | :--: | :--: | :--: |
+| Blender | | ✔ | | |
+| D-NeRF | ✔ | | | |
+| EyefulTower | | ✔ | ✔ | ✔ |
+| Mill 19 | | | ✔ | |
+| NeRF-OSR | ✔ | ✔ | ✔ | |
+| Nerfstudio | ✔ | ✔ | ✔ | |
+| PhotoTourism | | ✔ | ✔ | |
+| Record3D | | | ✔ | |
+| SDFStudio | ✔ | ✔ | ✔ | |
+| sitcoms3D | ✔ | | | |
+
+**Max image dimension (px)**
+
+| Dataset | < 1 000 | 1 000 – 1 999 | 2 000 – 3 999 | 4 000 – 7 999 | ≥ 8 000 |
+| :-- | :--: | :--: | :--: | :--: | :--: |
+| Blender | ✔ | | | | |
+| D-NeRF | ✔ | | | | |
+| EyefulTower | | ✔ | ✔ | ✔ | ✔ |
+| Mill 19 | | | | ✔ | |
+| NeRF-OSR | | ✔ | | ✔ | |
+| Nerfstudio | ✔ | ✔ | ✔ | | |
+| PhotoTourism | | ✔ | | | |
+| Record3D | ✔ | | | | |
+| SDFStudio | ✔ | | ✔ | | |
+| sitcoms3D | ✔ | ✔ | | | |
+
+## Dataset-specific notes
+
+<AccordionGroup>
+  <Accordion title="EyefulTower">
+    Downloading EyefulTower scenes requires the AWS CLI. Install it first:
+
+    ```bash
+    conda activate nerfstudio
+    pip install awscli
+    ```
+
+    Then download one or more scenes at one or more resolutions:
+
+    ```bash
+    ns-download-data eyefultower \
+      --capture-name riverview seating_area apartment \
+      --resolution-name jpeg_1k jpeg_2k
+    ```
+  </Accordion>
+
+  <Accordion title="Blender">
+    All 8 synthetic objects are included in a single download command:
+
+    ```bash
+    ns-download-data blender
+    ```
+
+    Individual scenes: `chair`, `drums`, `ficus`, `hotdog`, `lego`, `materials`, `mic`, `ship`.
+  </Accordion>
+
+  <Accordion title="Nerfstudio">
+    The Nerfstudio dataset contains 18 real-world captures used in the original paper. Download a single scene:
+
+    ```bash
+    ns-download-data nerfstudio --capture-name poster
+    ```
+
+    To download the specific subset used in the SIGGRAPH 2023 paper evaluation:
+
+    ```bash
+    ns-download-data nerfstudio --capture-name nerfstudio-dataset
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Supported data formats
+
+When you bring your own data or download third-party datasets, Nerfstudio's dataparser layer handles the format conversion. The following formats are supported natively:
+
+| Format | Dataparser | Notes |
+| :-- | :-- | :-- |
+| Nerfstudio (`transforms.json`) | `nerfstudio-data` | Default format; output of `ns-process-data` |
+| Blender synthetic | `blender-data` | `transforms_{train,val,test}.json` layout |
+| Instant-NGP | `instant-ngp-data` | Compatible `transforms.json` variant |
+| COLMAP | `colmap` | `sparse/` folder from a COLMAP reconstruction |
+| ARKitScenes | `arkitscenes-data` | Apple ARKit captures |
+| D-NeRF | `dnerf-data` | Dynamic scenes with per-frame time values |
+| DyCheck | `dycheck-data` | Multi-view dynamic captures |
+| NerfOSR | `nerfosr-data` | Outdoor scenes with lighting variation |
+| nuScenes | `nuscenes-data` | Autonomous driving dataset |
+| PhotoTourism | `phototourism-data` | In-the-wild landmark images |
+| ScanNet | `scannet-data` | Indoor RGB-D scans |
+| ScanNet++ | `scannetpp-data` | High-resolution indoor scans |
+| SDFStudio | `sdfstudio-data` | SDF-oriented format |
+| sitcoms3D | `sitcoms3d-data` | Indoor TV show scenes |
+
+Pass the dataparser name after the model name when training:
+
+```bash
+ns-train nerfacto --data /path/to/blender/lego blender-data
+```

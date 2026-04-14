@@ -1,0 +1,102 @@
+---
+title: "Third-party and community NeRF methods for Nerfstudio"
+description: "Nerfstudio's plugin system lets community researchers publish NeRF methods as Python packages that integrate with ns-train like any built-in method."
+---
+
+Nerfstudio exposes a plugin registry that third-party packages can hook into. When you install a community method, it registers itself with Nerfstudio at import time. After installation, the method appears alongside the built-in methods in `ns-train --help` and is trained with the same `ns-train <method-name> --data {DATA}` command — no custom runner or separate codebase required.
+
+## Community methods
+
+<CardGroup cols={2}>
+  <Card title="Instruct-NeRF2NeRF" icon="wand-magic-sparkles">
+    Edit a trained NeRF using text instructions. Uses InstructPix2Pix to iteratively update the NeRF in the direction specified by a text prompt (e.g. "make it winter").
+  </Card>
+  <Card title="LERF" icon="magnifying-glass">
+    Language Embedded Radiance Fields. Distills CLIP features into a NeRF so you can query any part of the scene with natural-language text and retrieve a 3D relevancy map.
+  </Card>
+  <Card title="K-Planes" icon="layer-group">
+    Represents the radiance field as a product of six learned feature planes (three spatial, three spatio-temporal). Trains fast on both static and dynamic scenes.
+  </Card>
+  <Card title="Nerfbusters" icon="ghost">
+    Removes floaters and background artifacts from NeRF reconstructions by applying a 3D diffusion-based prior that penalizes geometry inconsistent with plausible surfaces.
+  </Card>
+  <Card title="NeRFPlayer" icon="play">
+    Extends NeRF to dynamic scenes by decomposing the scene into static, deforming, and newly appearing regions, each modelled with a separate network.
+  </Card>
+  <Card title="Tetra-NeRF" icon="shapes">
+    Represents the scene with a tetrahedral mesh derived from SfM points, enabling fast interpolation of features and significantly faster training than voxel-grid methods.
+  </Card>
+  <Card title="PyNeRF" icon="pyramid">
+    A pyramidal NeRF that trains separate networks at multiple scales and selects the appropriate scale per ray based on the projected footprint, reducing aliasing.
+  </Card>
+  <Card title="SeaThru-NeRF" icon="water">
+    Extends NeRF to underwater scenes by explicitly modelling the wavelength-dependent scattering and attenuation of light through water in the volume rendering equation.
+  </Card>
+  <Card title="Zip-NeRF" icon="compress">
+    Combines mip-NeRF 360's anti-aliased integrated positional encoding with the hash-grid representation of Instant-NGP for high-quality reconstruction of unbounded scenes.
+  </Card>
+  <Card title="Feature Splatting" icon="circle-dot">
+    Distills 2D vision-language features (CLIP, DINO) into 3D Gaussian Splatting representations, enabling open-vocabulary scene understanding directly in the splat.
+  </Card>
+  <Card title="BioNeRF" icon="dna">
+    A biologically inspired NeRF that uses a memory-efficient context-based architecture, improving performance on scenes with repetitive structures and limited GPU memory.
+  </Card>
+  <Card title="OpenNeRF" icon="folder-open">
+    Open-vocabulary 3D scene understanding using NeRF, enabling natural-language queries over 3D scenes reconstructed from standard RGB images without any 3D supervision.
+  </Card>
+</CardGroup>
+
+## Installing a community method
+
+Community methods are published as standard Python packages. Install them with `pip` and then use them immediately through `ns-train`:
+
+```bash
+# Install from a GitHub repository
+pip install git+https://github.com/<org>/<repo>
+
+# Train with the community method
+ns-train <method-name> --data {DATA}
+```
+
+After installation, verify the method is discoverable:
+
+```bash
+ns-train --help
+```
+
+The method name should appear in the list of available trainers.
+
+<Tip>
+  Some community methods have additional dependencies (e.g. a specific version of CUDA, a pretrained model checkpoint, or a separately compiled extension). Check the method's README for any prerequisites before running `ns-train`.
+</Tip>
+
+## How the plugin system works
+
+Nerfstudio discovers external methods at startup using Python entry points. A third-party package declares an entry point in the `nerfstudio.method_configs` group pointing to its `TrainerConfig` dictionary. Nerfstudio merges that dictionary with its built-in `method_configs` at import time, which is why installed methods appear transparently in `ns-train --help`.
+
+If you encounter a method that does not show up after installation, check that the package was installed into the same Python environment that Nerfstudio is running in, and that it declares the correct entry point.
+
+## Contributing your own method
+
+If you have built a new NeRF-related method and want to integrate it with Nerfstudio, the developer guide walks through every step:
+
+<Card title="Adding a new method" icon="code" href="/developer/new-methods">
+  Create a `TrainerConfig`, register it via the plugin entry point, write documentation, and submit a pull request to add your method to the community list.
+</Card>
+
+The process involves four steps:
+
+<Steps>
+  <Step title="Implement your TrainerConfig">
+    Define a `TrainerConfig` (or reuse an existing pipeline config) that describes your model, data manager, and optimizer.
+  </Step>
+  <Step title="Register the entry point">
+    In your package's `pyproject.toml` or `setup.cfg`, declare an entry point under `nerfstudio.method_configs` that points to your config dictionary.
+  </Step>
+  <Step title="Write documentation">
+    Create a markdown file following the structure of the existing method pages. Include installation steps, training commands, requirements, and a method description.
+  </Step>
+  <Step title="Open a pull request">
+    Submit a PR to the [nerfstudio repository](https://github.com/nerfstudio-project/nerfstudio) that adds your markdown file, updates the methods index, and adds an `ExternalMethod` entry to `nerfstudio/configs/external_methods.py`.
+  </Step>
+</Steps>

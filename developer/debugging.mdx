@@ -1,0 +1,222 @@
+---
+title: "Debug and profile Nerfstudio training runs effectively"
+description: "Use Nerfstudio's built-in profiler, Tensorboard, Weights & Biases, Comet, and debug flags to diagnose and fix NeRF training problems."
+---
+
+Nerfstudio provides several layers of observability for training runs: a built-in function-level profiler, integrations with popular experiment trackers, a configurable local terminal writer, and dedicated benchmarking scripts. This page covers each tool and how to use it to diagnose common issues.
+
+## Built-in profiler
+
+The in-house profiler measures the average execution time of any function decorated with `@profiler.time_function`. It is enabled by default and prints a summary when training ends.
+
+```python
+"""nerfstudio/model_components/ray_generators.py"""
+
+class RayGenerator(nn.Module):
+
+    @profiler.time_function
+    def forward(self, ray_indices: TensorType["num_rays", 3]) -> RayBundle:
+        ...
+```
+
+You can also time a specific block of code without a decorator:
+
+```python
+def forward(self, ray_indices):
+    with profiler.time_function("ray_sampling"):
+        # code to measure
+        ...
+    with profiler.time_function("rendering"):
+        # code to measure
+        ...
+```
+
+Disable the profiler via CLI if you do not need it:
+
+```bash
+ns-train nerfacto --logging.profiler none --data DATA_DIR
+```
+
+### PyTorch profiler
+
+For GPU-level kernel analysis, use the PyTorch profiler. It captures CUDA kernel launches and memory usage, and writes trace files you can inspect in Chrome's tracing tool.
+
+```bash
+ns-train nerfacto --logging.profiler pytorch --data DATA_DIR
+```
+
+Trace files are written to `{output_dir}/profiler_traces/`. Open them by navigating to `chrome://tracing` in Chrome and loading the file.
+
+### PySpy flame graphs
+
+For a whole-program view of CPU time, use [PySpy](https://github.com/benfred/py-spy):
+
+```bash
+pip install py-spy
+
+# Record a flame graph (note the extra -- before program arguments)
+py-spy record -o profile.svg -- ns-train nerfacto --vis wandb --logging.profiler none blender-data
+
+# Live top-down view
+py-spy top -- ns-train nerfacto --vis wandb --logging.profiler none blender-data
+```
+
+## Experiment trackers
+
+<Tabs>
+  <Tab title="Tensorboard">
+
+```bash
+# Start training with tensorboard logging
+ns-train nerfacto --vis tensorboard --data DATA_DIR
+
+# Launch tensorboard in a separate terminal
+tensorboard --logdir outputs/
+```
+
+  </Tab>
+  <Tab title="Weights & Biases">
+
+```bash
+ns-train nerfacto --vis wandb --data DATA_DIR
+```
+
+  </Tab>
+  <Tab title="Comet">
+
+```bash
+ns-train nerfacto --vis comet --data DATA_DIR
+```
+
+  </Tab>
+</Tabs>
+
+## Local terminal writer
+
+The `LocalWriter` prints stats directly to the terminal. It is controlled by the `--logging.local-writer` flags.
+
+```python
+"""nerfstudio/configs/base_config.py"""
+
+@dataclass
+class LocalWriterConfig(InstantiateConfig):
+    _target: Type = writer.LocalWriter
+    enable: bool = False
+    stats_to_track: Tuple[writer.EventName, ...] = (
+        writer.EventName.ITER_TRAIN_TIME,
+        ...
+    )
+    max_log_size: int = 10
+```
+
+```bash
+# Disable the local writer
+ns-train nerfacto --logging.local-writer.no-enable --data DATA_DIR
+
+# Print all lines (no truncation)
+ns-train nerfacto --logging.local-writer.max-log-size 0 --data DATA_DIR
+```
+
+To track a new stat, add it to the `EventName` enum, emit it with `put_scalar`, and include it in `stats_to_track`.
+
+## Debug flags for overfitting tests
+
+When diagnosing model capacity or loss issues, it helps to overfit on a single image. Restrict the data manager to sample from one image only:
+
+```bash
+ns-train nerfacto \
+  --pipeline.datamanager.train-num-images-to-sample-from 1 \
+  --data DATA_DIR
+```
+
+## Output directory structure
+
+Every training run creates a timestamped directory:
+
+```
+outputs/
+└── {scene_name}/
+    └── {method_name}/
+        └── {timestamp}/
+            ├── config.yml            ← full resolved config
+            ├── nerfstudio_models/    ← checkpoints
+            └── profiler_traces/      ← pytorch profiler output (if enabled)
+```
+
+The `config.yml` captures every parameter used for that run. Inspect it to verify that CLI overrides were applied correctly or to reproduce results later.
+
+## Benchmarking against standard datasets
+
+Nerfstudio includes scripts to benchmark methods against the standard Blender dataset.
+
+```bash
+# Launch training on all Blender objects
+./nerfstudio/scripts/benchmarking/launch_train_blender.sh \
+  -m nerfacto \
+  -v tensorboard \
+  0 1 2 3   # GPU indices; omit to auto-detect
+
+# Evaluate trained models and compute PSNR/FPS
+./nerfstudio/scripts/benchmarking/launch_eval_blender.sh \
+  -m nerfacto \
+  -o outputs/ \
+  -t 2024-01-15_120000
+```
+
+Results are saved as JSON files in `outputs/{method_name}/`.
+
+## Common errors and fixes
+
+<AccordionGroup>
+  <Accordion title="CUDA out of memory">
+
+Reduce the number of rays per batch:
+
+```bash
+ns-train nerfacto \
+  --pipeline.datamanager.train-num-rays-per-batch 512 \
+  --pipeline.model.eval-num-rays-per-chunk 8192 \
+  --data DATA_DIR
+```
+
+For large image datasets that do not fit in GPU memory, use disk caching:
+
+```bash
+ns-train nerfacto --pipeline.datamanager.load-from-disk --data DATA_DIR
+```
+
+  </Accordion>
+  <Accordion title="COLMAP reconstruction failure">
+
+If COLMAP fails to reconstruct camera poses:
+
+Ensure images have sufficient overlap (at least 60–70% between adjacent frames). Try reducing the number of features with `--colmap-cmd "colmap feature_extractor --SiftExtraction.max_num_features 4096"`. Verify images are not blurry and are in a supported format (`.jpg`, `.png`).
+
+</Accordion>
+  <Accordion title="Missing or incorrect data">
+
+Nerfstudio expects a `transforms.json` file (for the Nerfstudio data format) or an equivalent structure for other parsers. Verify the data path:
+
+```bash
+ns-train nerfacto nerfstudio-data --help
+```
+
+Check that the `--data` argument points to the directory containing `transforms.json`, not to the file itself.
+
+  </Accordion>
+  <Accordion title="Training loss not decreasing">
+
+Use the overfit test to confirm the model can memorize a single image:
+
+```bash
+ns-train nerfacto \
+  --pipeline.datamanager.train-num-images-to-sample-from 1 \
+  --max-num-iterations 5000 \
+  --vis tensorboard \
+  --data DATA_DIR
+```
+
+If the loss does not decrease on a single image, the issue is in the model or field implementation rather than the data.
+
+  </Accordion>
+</AccordionGroup>

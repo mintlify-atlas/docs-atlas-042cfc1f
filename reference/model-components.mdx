@@ -1,0 +1,211 @@
+---
+title: "Nerfstudio model components: cameras, samplers, renderers"
+description: "Reference for the reusable building blocks in Nerfstudio: cameras, ray samplers, field encodings, renderers, data managers, and pipelines with import paths."
+---
+
+Nerfstudio decomposes NeRF models into a set of reusable, independently importable building blocks. Rather than writing a monolithic model, you combine these components — cameras, samplers, field encodings, renderers, and more — and override only the pieces your method changes. The sections below describe each major component category, its location in the package, and the classes it provides.
+
+## Cameras
+
+The `nerfstudio.cameras` package defines camera models and the `Cameras` class that wraps a batch of them.
+
+```python
+from nerfstudio.cameras.cameras import Cameras, CameraType
+```
+
+`CameraType` is an enum that covers every supported projection model:
+
+| Enum value | Projection model |
+|------------|-----------------|
+| `PERSPECTIVE` | Standard pinhole / radial-distortion (COLMAP `PINHOLE`, `OPENCV`, …) |
+| `FISHEYE` | Fisheye (equidistant) |
+| `EQUIRECTANGULAR` | 360° equirectangular (for panoramas) |
+| `OMNIDIRECTIONALSTEREO_L/R` | Omnidirectional stereo left / right eye |
+| `VR180_L/R` | VR180 left / right eye |
+| `ORTHOPHOTO` | Orthographic projection |
+| `FISHEYE624` | ARKit fisheye (624 model) |
+
+`Cameras` is a `TensorDataclass` that stores intrinsics, extrinsics, distortion coefficients, and image dimensions for an arbitrary batch of cameras. Call `cameras.generate_rays(camera_indices, coords)` to obtain a `RayBundle`.
+
+<Note>
+  Interactive Jupyter notebooks for camera models, ray samplers, spatial distortions, and encoders are included in the upstream Nerfstudio documentation under the *Nerfology* section.
+</Note>
+
+## Ray samplers
+
+```python
+from nerfstudio.model_components.ray_samplers import (
+    UniformSampler,
+    UniformLinDispPiecewiseSampler,
+    ProposalNetworkSampler,
+    PDFSampler,
+    VolumetricSampler,
+)
+```
+
+Samplers inherit from `Sampler(nn.Module)` and implement `generate_ray_samples(ray_bundle) -> RaySamples`. The main classes are:
+
+| Class | Strategy |
+|-------|----------|
+| `UniformSampler` | Evenly spaced samples along each ray in Euclidean space. |
+| `UniformLinDispPiecewiseSampler` | Uniform in linear disparity (depth-inverse); good for unbounded scenes. |
+| `ProposalNetworkSampler` | Hierarchical sampler driven by one or more small proposal MLPs (used in Nerfacto). |
+| `PDFSampler` | Importance sampling from a piecewise-constant PDF; the classic NeRF "fine" sampler. |
+| `VolumetricSampler` | Occupancy-grid-accelerated sampler backed by `nerfacc.OccGridEstimator`. |
+
+## Field components
+
+Field components live in `nerfstudio.field_components` and are the sub-modules used to build a `Field`.
+
+### Encodings
+
+```python
+from nerfstudio.field_components.encodings import (
+    HashEncoding,
+    NeRFEncoding,
+    SHEncoding,
+    TensorCPEncoding,
+    TensorVMEncoding,
+)
+```
+
+| Class | Description |
+|-------|-------------|
+| `HashEncoding` | Multi-resolution hash grid (instant-ngp style); backed by `tcnn` when available. |
+| `NeRFEncoding` | Positional encoding with sinusoidal frequencies (the original NeRF encoding). |
+| `SHEncoding` | Spherical harmonics encoding for view-dependent colour. |
+| `TensorCPEncoding` | CP tensor decomposition feature grid (TensoRF CP). |
+| `TensorVMEncoding` | Vector-matrix tensor decomposition feature grid (TensoRF VM). |
+
+### MLP
+
+```python
+from nerfstudio.field_components.mlp import MLP
+```
+
+`MLP` is a configurable fully-connected network with optional weight normalisation, skip connections, and activation choice. Most field architectures pass their encoded features through one or more `MLP` instances.
+
+### Field heads
+
+```python
+from nerfstudio.field_components.field_heads import (
+    DensityFieldHead,
+    RGBFieldHead,
+    SHFieldHead,
+    SemanticFieldHead,
+    FieldHeadNames,
+)
+```
+
+Field heads map the MLP's final hidden layer to a specific output quantity. `FieldHeadNames` is a string enum used as keys in the `field_outputs` dict returned by `Field.forward()`.
+
+### Spatial distortions
+
+```python
+from nerfstudio.field_components.spatial_distortions import SceneContraction
+```
+
+`SceneContraction` applies a smooth contraction mapping that compresses unbounded scenes into a finite sphere or cube, following the formulation in Mip-NeRF 360.
+
+## Model components
+
+### Ray generator
+
+```python
+from nerfstudio.model_components.ray_generators import RayGenerator
+```
+
+`RayGenerator(cameras)` is the bridge between the data pipeline and the sampler. Given integer pixel coordinates and camera indices it calls `cameras.generate_rays(...)` and returns a `RayBundle` ready for sampling.
+
+### Renderers
+
+```python
+from nerfstudio.model_components.renderers import (
+    RGBRenderer,
+    DepthRenderer,
+    AccumulationRenderer,
+    NormalsRenderer,
+    SemanticRenderer,
+)
+```
+
+Each renderer takes `weights` and a corresponding field output tensor and performs the volume-rendering integral along the ray:
+
+| Class | Output |
+|-------|--------|
+| `RGBRenderer` | Composited RGB colour per ray. |
+| `DepthRenderer` | Expected or median depth per ray. |
+| `AccumulationRenderer` | Total accumulated opacity (alpha) per ray. |
+| `NormalsRenderer` | Composited surface normal per ray. |
+| `SemanticRenderer` | Composited semantic logits per ray. |
+
+### Scene colliders
+
+```python
+from nerfstudio.model_components.scene_colliders import (
+    NearFarCollider,
+    AABBBoxCollider,
+    SphereCollider,
+)
+```
+
+Colliders set `ray_bundle.nears` and `ray_bundle.fars` before sampling. `NearFarCollider` uses fixed scalar near/far planes; `AABBBoxCollider` and `SphereCollider` compute the intersection with a bounding volume.
+
+### Losses
+
+```python
+from nerfstudio.model_components.losses import (
+    MSELoss,
+    L1Loss,
+    interlevel_loss,
+    distortion_loss,
+    depth_loss,
+)
+```
+
+Beyond the standard `MSELoss` and `L1Loss` aliases, Nerfstudio provides specialised losses:
+
+| Function / class | Description |
+|-----------------|-------------|
+| `interlevel_loss` | Penalises weight distributions across proposal and fine networks (Mip-NeRF 360). |
+| `distortion_loss` | Penalises ray weight spread to encourage compact geometry. |
+| `depth_loss` | Depth supervision loss; supports DS-NeRF, URF, and SparseNeRF ranking variants via `DepthLossType`. |
+
+## Data managers
+
+Data managers handle dataset loading, ray batching, and evaluation image serving.
+
+```python
+from nerfstudio.data.datamanagers.base_datamanager import VanillaDataManager
+from nerfstudio.data.datamanagers.full_images_datamanager import FullImageDatamanager
+from nerfstudio.data.datamanagers.parallel_datamanager import ParallelDataManager
+```
+
+<CardGroup cols={2}>
+  <Card title="VanillaDataManager" icon="database">
+    The default data manager. Samples random rays from the training images each iteration. Suitable for most bounded and unbounded scenes.
+  </Card>
+  <Card title="FullImageDatamanager" icon="images">
+    Loads full images rather than random rays. Required for methods that need per-image features or losses (e.g. Gaussian splatting).
+  </Card>
+  <Card title="ParallelDataManager" icon="bolt">
+    Wraps `VanillaDataManager` with background workers that pre-fetch ray batches in parallel, reducing GPU idle time for data-heavy pipelines.
+  </Card>
+  <Card title="RandomCamerasDataManager" icon="camera">
+    Samples random camera poses each iteration rather than poses from a fixed dataset. Used for generative or feed-forward NeRF methods.
+  </Card>
+</CardGroup>
+
+## Pipelines
+
+Pipelines wire together the data manager, model, and optimisers into the object that the trainer drives.
+
+```python
+from nerfstudio.pipelines.base_pipeline import VanillaPipeline
+from nerfstudio.pipelines.dynamic_batch import DynamicBatchPipeline
+```
+
+| Class | Description |
+|-------|-------------|
+| `VanillaPipeline` | Standard pipeline: calls `datamanager.next_train()`, forwards through the model, computes loss, and returns metrics. |
+| `DynamicBatchPipeline` | Extends `VanillaPipeline` to dynamically adjust the ray batch size each iteration, keeping GPU utilisation near a target value. |

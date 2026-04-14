@@ -1,0 +1,135 @@
+---
+title: "Splatfacto: train and export 3D Gaussian Splatting"
+description: "Splatfacto is Nerfstudio's Gaussian Splatting implementation. Train with ns-train splatfacto, export to PLY, and render in real time using standard viewers."
+---
+
+3D Gaussian Splatting, introduced at SIGGRAPH 2023 by researchers at INRIA, represents a radiance field as a collection of explicit 3D volumetric Gaussians rather than a neural network queried along rays. Those Gaussians are "splatted" — projected onto a 2D image plane and rasterized — which is orders of magnitude faster than ray-marching, enabling real-time rendering after training. Nerfstudio's implementation is called Splatfacto to distinguish it from the original paper's code, and it will evolve independently as additional Gaussian splatting techniques are incorporated.
+
+## Installation
+
+Splatfacto depends on [gsplat](https://github.com/nerfstudio-project/gsplat), Nerfstudio's in-house Gaussian rasterization backend:
+
+```bash
+pip install gsplat
+```
+
+The associated CUDA kernels compile on first use. If you encounter issues with PyTorch 2.0, upgrade to PyTorch 2.1 or install gsplat from source.
+
+## Training
+
+<Steps>
+  <Step title="Prepare your data">
+    Splatfacto performs best when initialized from SfM points. Datasets processed with `ns-process-data` or standard COLMAP outputs include these points automatically. Other dataset formats initialize Gaussians randomly, which produces lower-quality results.
+  </Step>
+  <Step title="Run training">
+    ```bash
+    ns-train splatfacto --data {DATA}
+    ```
+  </Step>
+  <Step title="Tune quality vs. speed">
+    To prioritize quality over training speed, lower the opacity culling threshold and extend the split cutoff:
+
+    ```bash
+    ns-train splatfacto \
+      --pipeline.model.cull-alpha-thresh 0.005 \
+      --pipeline.model.stop-split-at 20000 \
+      --data {DATA}
+    ```
+  </Step>
+  <Step title="Export the splat">
+    After training, export a `.ply` file compatible with standard Gaussian splat viewers:
+
+    ```bash
+    ns-export gaussian-splat \
+      --load-config outputs/.../config.yml \
+      --output-dir exports/splat
+    ```
+  </Step>
+</Steps>
+
+## Variants
+
+| Method | Description | Memory | Speed |
+|---|---|---|---|
+| `splatfacto` | Default model | ~6 GB | Fast |
+| `splatfacto-big` | More Gaussians, higher quality | ~12 GB | Slower |
+
+```bash
+ns-train splatfacto-big --data {DATA}
+```
+
+## Key configuration options
+
+The following fields come directly from `SplatfactoModelConfig` in `nerfstudio/models/splatfacto.py`.
+
+### Densification
+
+| Flag | Default | Description |
+|---|---|---|
+| `--pipeline.model.warmup-length` | `500` | Steps before densification/culling begins. |
+| `--pipeline.model.refine-every` | `100` | How often (in steps) Gaussians are culled and densified. |
+| `--pipeline.model.densify-grad-thresh` | `0.0008` | Positional gradient norm threshold for densifying a Gaussian. |
+| `--pipeline.model.densify-size-thresh` | `0.01` | Gaussians below this size are duplicated; larger ones are split. |
+| `--pipeline.model.n-split-samples` | `2` | Number of child Gaussians produced when splitting. |
+| `--pipeline.model.stop-split-at` | `15000` | Step at which splitting stops. |
+| `--pipeline.model.use-absgrad` | `True` | Use absolute gradient (rather than signed gradient) to decide densification. |
+
+### Culling thresholds
+
+| Flag | Default | Description |
+|---|---|---|
+| `--pipeline.model.cull-alpha-thresh` | `0.1` | Opacity below this value triggers culling. Lower values preserve more translucent Gaussians. |
+| `--pipeline.model.cull-scale-thresh` | `0.5` | Scale above this value triggers culling of oversized Gaussians. |
+| `--pipeline.model.cull-screen-size` | `0.15` | Gaussians covering more than this fraction of screen space are culled. |
+| `--pipeline.model.reset-alpha-every` | `30` | Reset opacity every this many refinement steps. |
+
+### Scale regularization
+
+| Flag | Default | Description |
+|---|---|---|
+| `--pipeline.model.use-scale-regularization` | `False` | Enable the PhysGaussian scale regularizer to reduce long, spikey Gaussians. |
+| `--pipeline.model.max-gauss-ratio` | `10.0` | Maximum allowed ratio of a Gaussian's largest to smallest scale before the regularization loss applies. |
+
+### Rendering
+
+| Flag | Default | Description |
+|---|---|---|
+| `--pipeline.model.sh-degree` | `3` | Maximum spherical harmonic degree for view-dependent color. |
+| `--pipeline.model.sh-degree-interval` | `1000` | Steps between activating the next SH degree. |
+| `--pipeline.model.rasterize-mode` | `classic` | `classic` for standard EWA splatting; `antialiased` reduces aliasing at non-native resolutions but produces PLY files incompatible with most web viewers. |
+| `--pipeline.model.ssim-lambda` | `0.2` | Weight of the SSIM loss relative to L1. |
+
+## Advantages over ray-marching NeRF
+
+<CardGroup cols={2}>
+  <Card title="Real-time rendering" icon="bolt">
+    Gaussian rasterization runs on standard GPU rasterization hardware. Rendered frames are produced in milliseconds rather than seconds.
+  </Card>
+  <Card title="Explicit representation" icon="cube">
+    Gaussians are geometric primitives you can inspect, filter, and transform directly. There is no neural network at render time.
+  </Card>
+  <Card title="Portable output" icon="file-export">
+    Splats export to a standard `.ply` format ingestable by Polycam, Playcanvas SuperSplat, Three.js GaussianSplats3D, Spline, and other viewers.
+  </Card>
+  <Card title="Interactive editing" icon="pen-to-square">
+    Because the scene is a collection of discrete Gaussians, tools can select, delete, or move individual elements — something difficult with implicit neural representations.
+  </Card>
+</CardGroup>
+
+## Compatible web viewers
+
+Exported `.ply` files (classic rasterize mode) work with:
+
+- [Polycam Gaussian Splatting viewer](https://poly.cam/tools/gaussian-splatting)
+- [Playcanvas SuperSplat](https://playcanvas.com/super-splat)
+- [WebGL viewer by antimatter15](https://antimatter15.com/splat/)
+- [Spline](https://spline.design/)
+- [Three.js GaussianSplats3D by mkkellogg](https://github.com/mkkellogg/GaussianSplats3D)
+
+<Warning>
+  PLY files exported with `rasterize-mode antialiased` are not compatible with these viewers unless they have been updated to support the antialiased format.
+</Warning>
+
+<Tip>
+  For a full evaluation of Splatfacto against the original INRIA Gaussian Splatting implementation, see the [gsplat benchmark](https://docs.gsplat.studio/main/tests/eval.html).
+</Tip>

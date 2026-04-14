@@ -1,0 +1,99 @@
+---
+title: "Instant-NGP: fast hash-encoded neural radiance fields"
+description: "Instant-NGP uses multiresolution hash encoding, a tiny fused MLP, and an occupancy-grid sampler to train NeRF scenes dramatically faster than vanilla NeRF."
+---
+
+Instant Neural Graphics Primitives (Instant-NGP), published by NVIDIA Research, achieves training speeds orders of magnitude faster than standard NeRF by combining three mutually reinforcing improvements: a multiresolution hash encoding that replaces the slow positional encoding with fast, trainable feature lookups; a fully-fused four-layer MLP that runs as a single CUDA kernel; and an occupancy-grid sampler that skips empty space and occluded regions, reducing wasted ray samples by 10–100×. Together these speedups are multiplicative, enabling convergence in seconds to minutes on a modern GPU. Many of Instant-NGP's core ideas are incorporated into Nerfacto, which is the recommended method for real-world captures; Instant-NGP remains available when you want the fastest possible iteration loop or a direct comparison against the original method.
+
+## Training
+
+<Steps>
+  <Step title="Train on an unbounded real scene">
+    ```bash
+    ns-train instant-ngp --data {DATA}
+    ```
+  </Step>
+  <Step title="Train on a bounded scene">
+    Use the bounded variant for scenes with known spatial limits, such as Blender synthetic datasets. Scene contraction is disabled and `cone_angle` is set to zero, which improves quality for bounded geometry:
+
+    ```bash
+    ns-train instant-ngp-bounded --data {DATA}
+    ```
+  </Step>
+  <Step title="Explore all options">
+    ```bash
+    ns-train instant-ngp --help
+    ```
+  </Step>
+</Steps>
+
+## Multiresolution hash encoding
+
+The hash encoding maps a 3D coordinate to a concatenated feature vector in five steps:
+
+<Steps>
+  <Step title="Find surrounding voxels">
+    For each of the `L` resolution levels, locate the voxel corners that surround the input coordinate.
+  </Step>
+  <Step title="Hash the corners">
+    Each corner's integer grid coordinates are hashed to an index in a table of `T = 2^log2_hashmap_size` trainable F-dimensional feature vectors.
+  </Step>
+  <Step title="Interpolate">
+    The feature vectors at the corners are trilinearly interpolated to the exact input coordinate position.
+  </Step>
+  <Step title="Concatenate across levels">
+    The interpolated features from all `L` levels are concatenated into a single vector.
+  </Step>
+  <Step title="Pass to the MLP">
+    The concatenated vector, optionally augmented with spherical harmonic encoding of the view direction, is fed to the tiny-cuda-nn MLP to predict RGB and density.
+  </Step>
+</Steps>
+
+Hash collisions are not explicitly resolved. Because the feature vectors are trained end-to-end, vertices that matter most to the output accumulate larger gradients and dominate the optimization of any shared table entry.
+
+## Key configuration options
+
+The following fields come directly from `InstantNGPModelConfig` in `nerfstudio/models/instant_ngp.py`.
+
+| Flag | Default | Description |
+|---|---|---|
+| `--pipeline.model.max-res` | `2048` | Finest grid resolution in the hash encoding. |
+| `--pipeline.model.log2-hashmap-size` | `19` | Log₂ of hash table size per level (2¹⁹ ≈ 524 k entries). |
+| `--pipeline.model.grid-resolution` | `128` | Resolution of the occupancy grid used to skip empty space. |
+| `--pipeline.model.grid-levels` | `4` | Number of occupancy grid levels. |
+| `--pipeline.model.near-plane` | `0.05` | Ray start distance. |
+| `--pipeline.model.far-plane` | `1000.0` | Ray end distance. |
+| `--pipeline.model.alpha-thre` | `0.01` | Opacity threshold below which samples are skipped. |
+| `--pipeline.model.cone-angle` | `0.004` | Cone half-angle for mip-style sampling. Set to `0.0` for bounded/synthetic scenes. |
+| `--pipeline.model.render-step-size` | auto | Minimum step size along a ray; computed automatically when `None`. |
+| `--pipeline.model.disable-scene-contraction` | `False` | Disable the scene contraction used for unbounded scenes. Set to `True` for bounded datasets. |
+| `--pipeline.model.use-appearance-embedding` | `False` | Enable per-image appearance conditioning. |
+
+## When to use Instant-NGP
+
+<CardGroup cols={2}>
+  <Card title="Fast iteration" icon="bolt">
+    When you need to check reconstruction quality in minutes rather than tens of minutes, Instant-NGP's occupancy-grid sampler and fully-fused MLP converge faster than most other methods.
+  </Card>
+  <Card title="Unbounded real scenes" icon="globe">
+    The default `instant-ngp` configuration includes scene contraction that handles the open space common in outdoor captures. It is described in the Nerfstudio config as the "recommended real-time model for unbounded scenes."
+  </Card>
+  <Card title="Bounded or synthetic scenes" icon="cube">
+    `instant-ngp-bounded` disables scene contraction and sets `cone_angle` to zero, which avoids the artifacts that contraction introduces when the scene geometry is confined to a finite volume.
+  </Card>
+  <Card title="Baseline comparison" icon="chart-bar">
+    When comparing against NVIDIA's original implementation, `instant-ngp` gives you a Nerfstudio-native version of the same method rather than requiring a separate codebase.
+  </Card>
+</CardGroup>
+
+## Trade-offs
+
+<Note>
+  Many of Instant-NGP's contributions — the hash encoding and the tiny-cuda-nn MLP — are already incorporated into Nerfacto. For most real-world captures, Nerfacto produces higher quality results because it adds camera pose refinement, appearance conditioning, and proposal network sampling on top of those foundations. Use Instant-NGP when raw training speed is the priority or when you specifically need the occupancy-grid sampling approach.
+</Note>
+
+The main parameters controlling the quality-speed-memory trade-off are:
+
+- **`max_res`** and **`log2_hashmap_size`**: Increasing either improves detail but raises memory usage and compile time.
+- **`grid_resolution`** and **`grid_levels`**: Finer occupancy grids skip empty space more precisely but require more memory to maintain.
+- **`cone_angle`**: Set to `0.0` for bounded scenes with uniform geometry; keep the default for outdoor or indoor captures with large depth variation.

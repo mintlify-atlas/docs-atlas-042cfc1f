@@ -1,0 +1,202 @@
+---
+title: "Configure Nerfstudio training runs with tyro and dataclasses"
+description: "Nerfstudio uses tyro to map Python dataclasses directly to CLI flags, giving you full config control from the command line without editing source files."
+---
+
+Nerfstudio uses [tyro](https://pypi.org/project/tyro/) for CLI configuration management. Every training parameter is defined as a field on a Python dataclass, and tyro automatically exposes those fields as typed CLI flags. You never need to edit a config file to change a hyperparameter — pass it on the command line instead.
+
+## Discovering available flags
+
+<Tabs>
+  <Tab title="List all methods">
+
+```bash
+ns-train --help
+```
+
+  </Tab>
+  <Tab title="List flags for a method">
+
+```bash
+ns-train nerfacto --help
+```
+
+  </Tab>
+  <Tab title="List dataparser flags">
+
+```bash
+ns-train nerfacto nerfstudio-data --help
+```
+
+  </Tab>
+</Tabs>
+
+## How flag overrides work
+
+Flags follow the nested config path, with underscores replaced by hyphens. To change a value nested inside the pipeline's model config, walk down the hierarchy:
+
+```bash
+ns-train nerfacto --pipeline.model.near-plane 0.1
+```
+
+You can combine as many overrides as you like in a single command:
+
+```bash
+ns-train nerfacto \
+  --data DATA_PATH \
+  --vis viewer \
+  --pipeline.model.near-plane 0.1 \
+  --pipeline.datamanager.train-num-rays-per-batch 4096
+```
+
+Dataparser flags go at the end of the command, after the dataparser name:
+
+```bash
+ns-train nerfacto --vis viewer nerfstudio-data --scale-factor 0.5
+```
+
+## Nested config hierarchy
+
+The top-level config is `TrainerConfig`, which inherits from `ExperimentConfig`. It nests a `VanillaPipelineConfig`, which nests the model and data manager configs.
+
+```
+TrainerConfig
+├── method_name: str
+├── steps_per_save: int          (default 1000)
+├── steps_per_eval_batch: int    (default 500)
+├── steps_per_eval_image: int    (default 500)
+├── steps_per_eval_all_images: int (default 25000)
+├── max_num_iterations: int      (default 1000000)
+├── mixed_precision: bool        (default False)
+├── save_only_latest_checkpoint: bool (default True)
+├── output_dir: Path
+├── load_dir: Optional[Path]
+├── load_step: Optional[int]
+└── pipeline: VanillaPipelineConfig
+    ├── datamanager: VanillaDataManagerConfig
+    │   ├── dataparser: DataParserConfig
+    │   ├── train_num_rays_per_batch: int
+    │   └── train_num_images_to_sample_from: int
+    └── model: ModelConfig
+        ├── near_plane: float
+        └── far_plane: float
+```
+
+The full `TrainerConfig` definition from `nerfstudio/engine/trainer.py`:
+
+```python
+@dataclass
+class TrainerConfig(ExperimentConfig):
+    """Configuration for training regimen"""
+
+    _target: Type = field(default_factory=lambda: Trainer)
+    steps_per_save: int = 1000
+    """Number of steps between saves."""
+    steps_per_eval_batch: int = 500
+    """Number of steps between randomly sampled batches of rays."""
+    steps_per_eval_image: int = 500
+    """Number of steps between single eval images."""
+    steps_per_eval_all_images: int = 25000
+    """Number of steps between eval all images."""
+    max_num_iterations: int = 1000000
+    """Maximum number of iterations to run."""
+    mixed_precision: bool = False
+    """Whether or not to use mixed precision for training."""
+    save_only_latest_checkpoint: bool = True
+    """Whether to only save the latest checkpoint or all checkpoints."""
+    load_dir: Optional[Path] = None
+    """Optionally specify a pre-trained model directory to load from."""
+    load_step: Optional[int] = None
+    """Optionally specify model step to load from."""
+```
+
+## Defining a new config
+
+When you create a new model, define a paired config dataclass before the class definition. Annotate every field with a docstring — tyro uses these as help text in the CLI.
+
+```python
+"""nerfstudio/models/nerfacto.py"""
+
+@dataclass
+class NerfactoModelConfig(ModelConfig):
+    """Nerfacto Model Config"""
+
+    _target: Type = field(default_factory=lambda: NerfactoModel)
+    near_plane: float = 0.05
+    """How far along the ray to start sampling."""
+    far_plane: float = 1000.0
+    """How far along the ray to stop sampling."""
+    num_nerf_samples_per_ray: int = 48
+    """Number of samples per ray for the nerf network."""
+
+
+class NerfactoModel(Model):
+    config: NerfactoModelConfig  # typed reference enables autocomplete
+```
+
+Any field you add to the config automatically appears as `--pipeline.model.<field-name>` in the CLI with no additional work.
+
+## Saving and loading configs
+
+At the start of every training run, Nerfstudio saves the full resolved config to `config.yml` inside the output directory:
+
+```
+outputs/
+└── {scene_name}/
+    └── {method_name}/
+        └── {timestamp}/
+            ├── config.yml
+            ├── nerfstudio_models/
+            └── ...
+```
+
+The saved `config.yml` captures the exact set of parameters used for that run, including all CLI overrides, so results are reproducible.
+
+## Resuming training with --load-config
+
+To resume a run or re-evaluate a checkpoint, point `ns-train` at the saved config file:
+
+```bash
+ns-train --load-config outputs/poster/nerfacto/2024-01-15_120000/config.yml
+```
+
+This re-applies all original parameters. You can still layer additional overrides on top:
+
+```bash
+ns-train --load-config outputs/poster/nerfacto/2024-01-15_120000/config.yml \
+  --max-num-iterations 60000
+```
+
+## Common config fields reference
+
+<AccordionGroup>
+  <Accordion title="Training schedule">
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--max-num-iterations` | `1000000` | Total training steps |
+| `--steps-per-save` | `1000` | Checkpoint frequency |
+| `--steps-per-eval-batch` | `500` | Ray-batch eval frequency |
+| `--steps-per-eval-image` | `500` | Single image eval frequency |
+| `--steps-per-eval-all-images` | `25000` | Full eval set frequency |
+
+  </Accordion>
+  <Accordion title="Data and output">
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--data` | — | Path to the input dataset |
+| `--output-dir` | `outputs/` | Root directory for all outputs |
+| `--vis` | `viewer` | Visualizer: `viewer`, `tensorboard`, `wandb`, `comet` |
+
+  </Accordion>
+  <Accordion title="Checkpoint loading">
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--load-dir` | `None` | Directory containing checkpoint to resume from |
+| `--load-step` | `None` | Specific step to load (latest if omitted) |
+| `--load-config` | `None` | Path to a saved `config.yml` |
+
+  </Accordion>
+</AccordionGroup>

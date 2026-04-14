@@ -1,0 +1,113 @@
+---
+title: "Nerfstudio built-in NeRF and Gaussian Splatting methods"
+description: "Nerfstudio ships built-in NeRF methods and supports community plugins. Learn which method fits your scene and how to list, configure, and run any of them."
+---
+
+Nerfstudio provides a curated set of pre-implemented NeRF and Gaussian Splatting methods, all accessible through the same `ns-train` command. Each method targets a different trade-off between speed, quality, and memory usage, so understanding the differences helps you choose the right one before you start training.
+
+## Built-in methods
+
+<CardGroup cols={2}>
+  <Card title="Nerfacto" icon="star" href="/methods/nerfacto">
+    The recommended starting point for real-world captures. Combines camera pose refinement, hash encoding, proposal sampling, and appearance embeddings into one robust model.
+  </Card>
+  <Card title="Splatfacto" icon="circle-dot" href="/methods/splatfacto">
+    Nerfstudio's Gaussian Splatting implementation. Renders in real time by projecting explicit 3D Gaussians onto the image plane rather than ray-marching through a neural field.
+  </Card>
+  <Card title="Instant-NGP" icon="bolt" href="/methods/instant-ngp">
+    Hash-encoded neural graphics primitives with occupancy-grid sampling. Trains fast on unbounded scenes; much of its design is incorporated into Nerfacto.
+  </Card>
+  <Card title="Mip-NeRF" icon="layer-group">
+    Anti-aliased neural radiance fields using integrated positional encoding. A high-quality reference baseline suited for bounded synthetic scenes. Train with `ns-train mipnerf`.
+  </Card>
+  <Card title="Vanilla NeRF" icon="flask">
+    The original NeRF model from Mildenhall et al. (2020). Slow to train but useful for understanding the fundamentals and stepping through the code. Train with `ns-train vanilla-nerf`.
+  </Card>
+  <Card title="TensoRF" icon="cube">
+    Models the radiance field as a low-rank tensor factorization, producing a compact representation that is faster to train than vanilla NeRF with competitive quality. Train with `ns-train tensorf`.
+  </Card>
+</CardGroup>
+
+## Method comparison
+
+| Method | Use case | Training speed | Quality | Memory |
+|---|---|---|---|---|
+| `nerfacto` | Real-world scenes (recommended) | Fast | High | ~6 GB |
+| `nerfacto-big` | Real-world, higher quality | Slower | Higher | ~12 GB |
+| `nerfacto-huge` | Real-world, highest quality | Slowest | Highest | ~24 GB |
+| `depth-nerfacto` | Real-world with depth supervision | Fast | High | ~6 GB |
+| `splatfacto` | Real-time rendering, real scenes | Fast | High | ~6 GB |
+| `splatfacto-big` | Real-time rendering, higher quality | Slower | Higher | ~12 GB |
+| `instant-ngp` | Unbounded real scenes, fast iteration | Very fast | Good | Low |
+| `instant-ngp-bounded` | Bounded real or synthetic scenes | Very fast | Good | Low |
+| `mipnerf` | Bounded synthetic scenes, reference | Slow | High | Medium |
+| `vanilla-nerf` | Reference baseline, debugging | Slow | Moderate | Low |
+| `tensorf` | Compact bounded scenes | Medium | Good | Low |
+
+## Listing and exploring methods
+
+To see every available method, including any installed third-party plugins, run:
+
+```bash
+ns-train --help
+```
+
+To see all configuration options for a specific method, pass the method name before `--help`:
+
+```bash
+ns-train nerfacto --help
+```
+
+This prints every configurable flag with its default value and a short description, which is the authoritative reference for tuning a method.
+
+## Running a method
+
+All methods share the same basic invocation:
+
+```bash
+ns-train {METHOD_NAME} --data {DATA}
+```
+
+For example:
+
+<CodeGroup>
+
+```bash nerfacto
+ns-train nerfacto --data /path/to/data
+```
+
+```bash splatfacto
+ns-train splatfacto --data /path/to/data
+```
+
+```bash instant-ngp
+ns-train instant-ngp --data /path/to/data
+```
+
+</CodeGroup>
+
+## When to use which method
+
+<AccordionGroup>
+  <Accordion title="nerfacto — real-world static scenes">
+    Use `nerfacto` as your default for any real-world capture of a static scene. It combines camera pose refinement, per-image appearance conditioning, multi-resolution hash encoding, and proposal network sampling — a combination that handles the imperfect poses and lighting variation common in phone or DSLR captures. Upgrade to `nerfacto-big` or `nerfacto-huge` when you need higher fidelity and have the GPU memory to spare.
+  </Accordion>
+  <Accordion title="splatfacto — real-time interactive rendering">
+    Use `splatfacto` when you need to render the result in real time after training. By representing the scene as a collection of explicit 3D Gaussians, it avoids neural network inference at render time entirely. It works best when you initialize from COLMAP SfM points, which `ns-process-data` produces automatically.
+  </Accordion>
+  <Accordion title="instant-ngp — fast experimentation on unbounded scenes">
+    Use `instant-ngp` for quick iteration: its occupancy-grid sampler and tiny-cuda-nn network can converge in minutes. Use the `instant-ngp-bounded` variant for scenes with known spatial bounds (such as Blender synthetic datasets), where disabling scene contraction and reducing `cone_angle` to zero improves quality.
+  </Accordion>
+  <Accordion title="vanilla-nerf / mipnerf — quality reference">
+    Use `vanilla-nerf` or `mipnerf` when you want a clean reference baseline, are studying the NeRF architecture itself, or need a model that runs without CUDA (useful for debugging on CPU). Both are slow compared to modern methods, so avoid them for production captures.
+  </Accordion>
+  <Accordion title="tensorf — compact bounded scenes">
+    Use `tensorf` for bounded scenes where model size matters. Its vector-matrix tensor decomposition produces a significantly smaller model than voxel-based methods while maintaining competitive reconstruction quality.
+  </Accordion>
+</AccordionGroup>
+
+## Third-party and community methods
+
+Nerfstudio's plugin system lets you install community methods as Python packages. Once installed, they appear alongside the built-in methods in `ns-train --help` and are trained the same way.
+
+See the [third-party methods](/methods/third-party) page for installation instructions and a full list of supported community methods.

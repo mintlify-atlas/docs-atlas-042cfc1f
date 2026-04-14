@@ -1,0 +1,91 @@
+{
+  "projectType": "ai-ml",
+  "projectName": "Nerfstudio",
+  "projectDescription": "A modular, collaboration-friendly Python framework for training, evaluating, and exporting Neural Radiance Fields (NeRFs) and Gaussian Splatting models with a real-time web-based viewer.",
+  "theme": "palm",
+  "primaryColor": "#5B8DEF",
+  "lightColor": "#E8F0FE",
+  "darkColor": "#1A2B4B",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart/installation",
+              "quickstart/first-nerf",
+              "quickstart/viewer"
+            ]
+          },
+          {
+            "group": "Working with Data",
+            "pages": [
+              "data/custom-dataset",
+              "data/existing-datasets",
+              "data/data-conventions",
+              "data/export-geometry"
+            ]
+          },
+          {
+            "group": "NeRF Methods",
+            "pages": [
+              "methods/overview",
+              "methods/nerfacto",
+              "methods/splatfacto",
+              "methods/instant-ngp",
+              "methods/third-party"
+            ]
+          },
+          {
+            "group": "Developer Guides",
+            "pages": [
+              "developer/new-methods",
+              "developer/pipelines",
+              "developer/configuration",
+              "developer/viewer",
+              "developer/debugging"
+            ]
+          },
+          {
+            "group": "Reference",
+            "pages": [
+              "reference/cli",
+              "reference/model-components",
+              "reference/contributing"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Modular NeRF pipeline with interchangeable components (models, data managers, fields, cameras)",
+    "Real-time web-based 3D viewer via Viser for training visualization and camera path authoring",
+    "CLI tools: ns-train, ns-render, ns-export, ns-process-data, ns-eval, ns-viewer",
+    "Built-in support for Nerfacto, Splatfacto (Gaussian Splatting), Instant-NGP, Mip-NeRF, TensoRF, and more",
+    "Plugin system for registering third-party methods via Python entrypoints",
+    "Custom data ingestion from COLMAP, Polycam, Record3D, Metashape, RealityCapture, and others",
+    "Export to point clouds, meshes, and rendered videos",
+    "Support for Tensorboard, Weights & Biases, and Comet for experiment tracking",
+    "Docker and conda environment support for reproducible setups",
+    "Generative NeRF support via optional diffusion-based dependencies"
+  ],
+  "publicApiSurface": [
+    "ns-train <method> --data <path>",
+    "ns-render --load-config <path>",
+    "ns-export pointcloud / mesh / gaussian-splat",
+    "ns-process-data images / video / polycam / record3d / metashape",
+    "ns-download-data nerfstudio / blender / friends",
+    "ns-eval --load-config <path> --output-path <path>",
+    "ns-viewer --load-config <path>",
+    "nerfstudio.engine.trainer.TrainerConfig",
+    "nerfstudio.models.base_model.Model",
+    "nerfstudio.pipelines.base_pipeline.VanillaPipeline",
+    "nerfstudio.plugins.types.MethodSpecification",
+    "nerfstudio.cameras.cameras.Cameras",
+    "nerfstudio.data.datamanagers.base_datamanager.VanillaDataManager"
+  ]
+}

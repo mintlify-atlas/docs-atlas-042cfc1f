@@ -1,0 +1,247 @@
+---
+title: "Nerfstudio CLI reference: ns-train, ns-render, ns-export"
+description: "Reference for all Nerfstudio CLI commands: ns-train, ns-render, ns-export, ns-process-data, ns-download-data, ns-eval, ns-viewer, and ns-install-cli."
+---
+
+Installing nerfstudio with `pip install nerfstudio` registers eight command-line entry points on your `PATH`. Each command is powered by [tyro](https://brentyi.github.io/tyro/) and follows the same subcommand pattern: flags placed after a subcommand apply only to that subcommand, so the position of arguments in the command line matters. Run any command with `-h` to inspect the full option set at every level.
+
+<AccordionGroup>
+  <Accordion title="ns-train — train a NeRF model">
+    Trains a radiance field from a dataset. The first positional argument selects the method (e.g. `nerfacto`, `instant-ngp`, `splatfacto`); the second selects the dataparser (e.g. `nerfstudio-data`, `blender-data`).
+
+    **Synopsis**
+
+    ```bash
+    ns-train <method> [method options] <dataparser> [dataparser options]
+    ```
+
+    **Key flags**
+
+    | Flag | Description |
+    |------|-------------|
+    | `--data PATH` | Path to the dataset directory. |
+    | `--output-dir PATH` | Root directory for all experiment outputs (default: `outputs/`). |
+    | `--vis {viewer,tensorboard,wandb,comet,viewer+tensorboard}` | Visualisation backend to use during training. |
+    | `--max-num-iterations INT` | Maximum number of training iterations. |
+    | `--load-dir PATH` | Load weights from an existing checkpoint directory. |
+    | `--load-config PATH` | Resume training from a saved `config.yml`. |
+    | `--pipeline.model.*` | Override any model hyperparameter via dotted path. |
+
+    **Example**
+
+    ```bash
+    ns-train nerfacto --data data/nerfstudio/poster --vis viewer
+    ```
+
+    <Tip>
+      Run `ns-train -h` for the top-level help, `ns-train nerfacto -h` for nerfacto-specific flags, and `ns-train nerfacto -h nerfstudio-data` for dataparser flags.
+    </Tip>
+  </Accordion>
+
+  <Accordion title="ns-render — render a camera path or trajectory">
+    Renders a video or image sequence from a trained model. Accepts three subcommands that describe how the camera path is specified.
+
+    **Synopsis**
+
+    ```bash
+    ns-render {camera-path|interpolate|spiral} [options]
+    ```
+
+    **Subcommands**
+
+    | Subcommand | Description |
+    |------------|-------------|
+    | `camera-path` | Render a path exported from the viewer as a JSON file. |
+    | `interpolate` | Interpolate smoothly between a set of keyframe poses. |
+    | `spiral` | Render a spiral trajectory around the scene centre. |
+
+    **Key flags**
+
+    | Flag | Description |
+    |------|-------------|
+    | `--load-config PATH` | Path to the `config.yml` produced by `ns-train`. |
+    | `--output-path PATH` | Destination file for the rendered video or image sequence. |
+    | `--rendered-output-names LIST` | Comma-separated list of outputs to render (e.g. `rgb,depth`). |
+    | `--downscale-factor FLOAT` | Scale factor applied to the output resolution. |
+
+    **Example**
+
+    ```bash
+    ns-render camera-path \
+      --load-config outputs/poster/nerfacto/2024-01-01_000000/config.yml \
+      --camera-path-filename camera_path.json \
+      --output-path render.mp4
+    ```
+  </Accordion>
+
+  <Accordion title="ns-export — export geometry from a trained model">
+    Extracts geometry or scene data from a trained checkpoint into a portable format such as a point cloud, mesh, or Gaussian splat file.
+
+    **Synopsis**
+
+    ```bash
+    ns-export {pointcloud|marching-cubes|poisson|tsdf|gaussian-splat|cameras} [options]
+    ```
+
+    **Subcommands**
+
+    | Subcommand | Description |
+    |------------|-------------|
+    | `pointcloud` | Export a coloured point cloud as a `.ply` file. |
+    | `marching-cubes` | Extract an isosurface mesh using multi-resolution marching cubes. |
+    | `poisson` | Run Poisson surface reconstruction on the point cloud. |
+    | `tsdf` | Fuse depth maps into a TSDF and extract a mesh. |
+    | `gaussian-splat` | Export the trained Gaussian splat as a `.ply` file. |
+    | `cameras` | Export camera poses used during training. |
+
+    **Key flags**
+
+    | Flag | Description |
+    |------|-------------|
+    | `--load-config PATH` | Path to the `config.yml` produced by `ns-train`. |
+    | `--output-dir PATH` | Directory where exported files are written. |
+    | `--num-points INT` | Number of points to sample when exporting a point cloud. |
+
+    **Example**
+
+    ```bash
+    ns-export pointcloud \
+      --load-config outputs/poster/nerfacto/2024-01-01_000000/config.yml \
+      --output-dir exports/pointcloud/
+    ```
+  </Accordion>
+
+  <Accordion title="ns-process-data — convert raw captures to Nerfstudio format">
+    Converts images, videos, or outputs from third-party capture tools into a Nerfstudio-compatible dataset by running COLMAP (or reading existing poses) and writing a `transforms.json`.
+
+    **Synopsis**
+
+    ```bash
+    ns-process-data {images|video|polycam|record3d|metashape|realitycapture|aria|odm} [options]
+    ```
+
+    **Subcommands**
+
+    | Subcommand | Description |
+    |------------|-------------|
+    | `images` | Process an unordered folder of images. |
+    | `video` | Extract frames from a video file then process them. |
+    | `polycam` | Convert a Polycam export. |
+    | `record3d` | Convert a Record3D export. |
+    | `metashape` | Convert a Metashape XML export. |
+    | `realitycapture` | Convert a RealityCapture CSV export. |
+    | `aria` | Convert Project Aria sensor data. |
+    | `odm` | Convert an OpenDroneMap reconstruction. |
+
+    **Key flags**
+
+    | Flag | Description |
+    |------|-------------|
+    | `--data PATH` | Path to the raw input data. |
+    | `--output-dir PATH` | Directory where the processed dataset is written. |
+    | `--num-frames-target INT` | Approximate number of frames to keep from the input. |
+    | `--skip-colmap` | Skip COLMAP and use pre-existing camera poses. |
+
+    **Example**
+
+    ```bash
+    ns-process-data images \
+      --data data/raw_images \
+      --output-dir data/processed
+    ```
+  </Accordion>
+
+  <Accordion title="ns-download-data — download sample datasets">
+    Downloads publicly available datasets in formats that Nerfstudio can read directly.
+
+    **Synopsis**
+
+    ```bash
+    ns-download-data {nerfstudio|blender|sitcoms3d|friends|record3d|all} [options]
+    ```
+
+    **Subcommands**
+
+    | Subcommand | Description |
+    |------------|-------------|
+    | `nerfstudio` | Official Nerfstudio capture scenes (poster, stump, flowers, …). |
+    | `blender` | Blender synthetic scenes from NeRF (Mildenhall et al. 2020). |
+    | `sitcoms3d` | Sitcoms3D multi-camera video scenes. |
+    | `friends` | Friends TV-show dataset. |
+    | `record3d` | Record3D example captures. |
+    | `all` | Download all available datasets. |
+
+    **Example**
+
+    ```bash
+    ns-download-data nerfstudio --capture-name poster
+    ```
+  </Accordion>
+
+  <Accordion title="ns-eval — evaluate a trained model on the test set">
+    Loads a checkpoint, runs inference over the evaluation split, computes image-quality metrics (PSNR, SSIM, LPIPS), and saves a JSON report.
+
+    **Synopsis**
+
+    ```bash
+    ns-eval --load-config PATH [options]
+    ```
+
+    **Key flags**
+
+    | Flag | Description |
+    |------|-------------|
+    | `--load-config PATH` | Path to the `config.yml` produced by `ns-train`. |
+    | `--output-path PATH` | Destination JSON file for the metrics report (default: `output.json`). |
+    | `--render-output-path PATH` | Optional directory to save rendered evaluation images. |
+
+    **Example**
+
+    ```bash
+    ns-eval \
+      --load-config outputs/poster/nerfacto/2024-01-01_000000/config.yml \
+      --output-path eval_results.json
+    ```
+
+    The output JSON includes `experiment_name`, `method_name`, `checkpoint`, and a `results` object with per-metric mean and standard deviation.
+  </Accordion>
+
+  <Accordion title="ns-viewer — launch a standalone viewer">
+    Opens the Viser-based web viewer for an existing training run without resuming training. Useful for exploring a checkpoint interactively after training completes.
+
+    **Synopsis**
+
+    ```bash
+    ns-viewer --load-config PATH [options]
+    ```
+
+    **Key flags**
+
+    | Flag | Description |
+    |------|-------------|
+    | `--load-config PATH` | Path to the `config.yml` produced by `ns-train`. |
+    | `--viewer.websocket-port INT` | WebSocket port for the viewer server (default: `7007`). |
+
+    **Example**
+
+    ```bash
+    ns-viewer --load-config outputs/poster/nerfacto/2024-01-01_000000/config.yml
+    ```
+
+    <Note>
+      The viewer is served at `http://localhost:7007` by default. Open it in any modern browser to inspect the scene.
+    </Note>
+  </Accordion>
+
+  <Accordion title="ns-install-cli — install shell tab completions">
+    Installs tab-completion scripts for all `ns-*` commands into your current shell (Bash or Zsh). Run this once after installing nerfstudio.
+
+    ```bash
+    ns-install-cli
+    ```
+
+    <Tip>
+      Restart your shell or run `source ~/.bashrc` (or `~/.zshrc`) after installation for completions to take effect.
+    </Tip>
+  </Accordion>
+</AccordionGroup>

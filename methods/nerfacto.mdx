@@ -1,0 +1,128 @@
+---
+title: "Nerfacto: recommended NeRF model for real-world scenes"
+description: "Nerfacto blends camera pose refinement, hash encoding, proposal sampling, and appearance embeddings into one robust model tuned for real-world captures."
+---
+
+Nerfacto is Nerfstudio's default method for real-world static scene reconstruction. Rather than implementing a single published paper, it combines several techniques — camera pose refinement, per-image appearance conditioning, multi-resolution hash encoding, proposal network sampling, and scene contraction — that together work well across the wide variety of captures you encounter in practice.
+
+## Training
+
+<Steps>
+  <Step title="Point ns-train at your data">
+    ```bash
+    ns-train nerfacto --data {DATA}
+    ```
+
+    Nerfstudio will auto-detect the dataset format. COLMAP-processed folders and outputs from `ns-process-data` are supported out of the box.
+  </Step>
+  <Step title="Explore all options">
+    ```bash
+    ns-train nerfacto --help
+    ```
+
+    Every configurable flag is printed with its default value and a short description.
+  </Step>
+  <Step title="Override specific flags">
+    Pass model config flags with the `--pipeline.model.` prefix:
+
+    ```bash
+    ns-train nerfacto \
+      --pipeline.model.near-plane 0.1 \
+      --pipeline.model.far-plane 500.0 \
+      --pipeline.model.use-appearance-embedding True \
+      --data {DATA}
+    ```
+  </Step>
+  <Step title="Evaluate a trained model">
+    ```bash
+    ns-eval \
+      --load-config outputs/.../config.yml \
+      --output-path eval.json
+    ```
+  </Step>
+</Steps>
+
+## Variants
+
+| Method | Description | Memory | Speed |
+|---|---|---|---|
+| `nerfacto` | Default model | ~6 GB | Fast |
+| `nerfacto-big` | Larger, higher quality | ~12 GB | Slower |
+| `nerfacto-huge` | Even larger, highest quality | ~24 GB | Slowest |
+| `depth-nerfacto` | Supervised on depth in addition to RGB | ~6 GB | Fast |
+
+Run any variant the same way:
+
+```bash
+ns-train nerfacto-huge --data {DATA}
+ns-train depth-nerfacto --data {DATA}
+```
+
+## Key configuration options
+
+The following fields come directly from `NerfactoModelConfig` in `nerfstudio/models/nerfacto.py`.
+
+### Scene bounds
+
+| Flag | Default | Description |
+|---|---|---|
+| `--pipeline.model.near-plane` | `0.05` | Distance along the ray where sampling begins. |
+| `--pipeline.model.far-plane` | `1000.0` | Distance along the ray where sampling ends. |
+
+### Hash encoding
+
+| Flag | Default | Description |
+|---|---|---|
+| `--pipeline.model.num-levels` | `16` | Number of resolution levels in the hash grid. |
+| `--pipeline.model.max-res` | `2048` | Maximum grid resolution at the finest level. |
+| `--pipeline.model.log2-hashmap-size` | `19` | Log₂ of the hash table size (2¹⁹ = 524 288 entries). |
+| `--pipeline.model.features-per-level` | `2` | Feature vector width at each hash level. |
+
+### Proposal sampling
+
+| Flag | Default | Description |
+|---|---|---|
+| `--pipeline.model.num-proposal-samples-per-ray` | `(256, 96)` | Samples per ray for each proposal network pass. |
+| `--pipeline.model.num-nerf-samples-per-ray` | `48` | Final samples fed to the NeRF network. |
+| `--pipeline.model.num-proposal-iterations` | `2` | Number of chained proposal networks. |
+| `--pipeline.model.proposal-initial-sampler` | `piecewise` | Initial sampler type; `piecewise` suits unbounded scenes. |
+
+### Appearance
+
+| Flag | Default | Description |
+|---|---|---|
+| `--pipeline.model.use-appearance-embedding` | `True` | Conditions each image on a learned appearance vector. |
+| `--pipeline.model.use-average-appearance-embedding` | `True` | Uses the mean appearance vector at inference time. |
+
+### Loss multipliers
+
+| Flag | Default | Description |
+|---|---|---|
+| `--pipeline.model.interlevel-loss-mult` | `1.0` | Weight of the proposal (interlevel) loss. |
+| `--pipeline.model.distortion-loss-mult` | `0.002` | Weight of the distortion regularization loss. |
+| `--pipeline.model.orientation-loss-mult` | `0.0001` | Weight of the orientation loss on predicted normals. |
+| `--pipeline.model.pred-normal-loss-mult` | `0.001` | Weight of the predicted normal consistency loss. |
+
+## How the pipeline works
+
+<AccordionGroup>
+  <Accordion title="Pose refinement">
+    Camera poses from COLMAP or a phone app are never perfect. Nerfacto backpropagates the photometric loss all the way to the pose parameters, refining them jointly with the scene representation. This removes the cloudy artifacts and loss of sharpness that misaligned poses produce.
+  </Accordion>
+  <Accordion title="Piecewise and proposal sampling">
+    A piecewise sampler provides an initial set of ray samples — half uniform up to distance 1, the rest with exponentially increasing step sizes to cover distant objects. Two chained proposal networks then consolidate those samples onto the surfaces that actually contribute to the rendered color, dramatically improving reconstruction quality for the same sample budget.
+  </Accordion>
+  <Accordion title="Multi-resolution hash encoding">
+    Input positions are mapped to trainable feature vectors stored in a multi-resolution hash grid (inspired by Instant-NGP). The grid has `num_levels` resolution levels up to `max_res`, each with a hash table of `2^log2_hashmap_size` entries. Hash collisions are handled implicitly: the features most important to the output accumulate the largest gradients and dominate optimization.
+  </Accordion>
+  <Accordion title="Appearance embeddings">
+    A per-image learned appearance vector is concatenated to the color network input. This allows the model to account for exposure, white balance, and lighting differences across frames without treating them as scene geometry artifacts.
+  </Accordion>
+  <Accordion title="Scene contraction">
+    Unbounded outdoor scenes are contracted into a bounded representation using a contraction function, so the hash grid covers the entire scene at useful resolution without requiring an explicit far boundary.
+  </Accordion>
+</AccordionGroup>
+
+<Note>
+  Nerfacto is not a published paper — it is an evolving combination of techniques. The Nerfstudio team updates it as new methods prove useful on real data. Check the [changelog](https://github.com/nerfstudio-project/nerfstudio) for what changed between releases.
+</Note>

@@ -1,0 +1,464 @@
+---
+title: "Process custom images and video for Nerfstudio training"
+description: "Convert raw images, video, or LiDAR captures into Nerfstudio format using ns-process-data, covering COLMAP, Polycam, Record3D, Metashape, and more."
+---
+
+`ns-process-data` converts raw captures — images, video, or structured exports from mobile scanning apps — into the `transforms.json` format that Nerfstudio expects for training. You need to run it once before calling `ns-train` on your own data.
+
+## Supported input types
+
+<CardGroup cols={3}>
+  <Card title="Images" icon="image">
+    Any camera. Requires COLMAP for pose estimation. Slow but universal.
+  </Card>
+  <Card title="Video" icon="video">
+    Any camera. Frames are extracted then run through COLMAP. Slow.
+  </Card>
+  <Card title="360 / equirectangular" icon="globe">
+    Insta360 and similar cameras. Requires COLMAP. Frames are de-projected before processing.
+  </Card>
+  <Card title="Polycam" icon="mobile">
+    iPhone or iPad with LiDAR in LiDAR or Room mode. Fast, no COLMAP needed.
+  </Card>
+  <Card title="KIRI Engine" icon="mobile">
+    iOS or Android, no LiDAR required. No `ns-process-data` step needed.
+  </Card>
+  <Card title="Record3D" icon="mobile">
+    iPhone 12 Pro or newer with LiDAR. Fast, no COLMAP needed.
+  </Card>
+  <Card title="Spectacular AI" icon="microchip">
+    iPhones, OAK-D, RealSense, Azure Kinect. Uses VISLAM for robust pose estimation.
+  </Card>
+  <Card title="Metashape" icon="desktop">
+    Any camera. Export aligned cameras as XML, then convert.
+  </Card>
+  <Card title="RealityCapture" icon="desktop">
+    Any camera. Export aligned cameras as CSV, then convert.
+  </Card>
+  <Card title="ODM" icon="desktop">
+    Any camera. Requires an existing ODM-processed dataset folder.
+  </Card>
+  <Card title="Aria" icon="glasses">
+    Project Aria glasses. Requires `projectaria_tools` and MPS-extracted poses.
+  </Card>
+</CardGroup>
+
+<Note>
+COLMAP-based workflows (images, video, 360) are slower because they run structure-from-motion to estimate camera poses. LiDAR-based apps such as Polycam and Record3D provide poses directly, so processing completes in seconds.
+</Note>
+
+## Processing each input type
+
+<Tabs>
+  <Tab title="Images">
+    <Steps>
+      <Step title="Install COLMAP">
+        COLMAP is required for image and video inputs. Install it with conda or vcpkg:
+
+        <Tabs>
+          <Tab title="Linux (conda)">
+            ```bash
+            conda install -c conda-forge colmap
+            ```
+
+            Verify the installation and check that CUDA support is present:
+
+            ```bash
+            colmap -h
+            ```
+          </Tab>
+          <Tab title="Linux (vcpkg, CUDA)">
+            ```bash
+            git clone https://github.com/microsoft/vcpkg
+            cd vcpkg
+            ./bootstrap-vcpkg.sh
+            ./vcpkg install colmap[cuda]:x64-linux
+            ```
+          </Tab>
+          <Tab title="Linux (vcpkg, CPU)">
+            ```bash
+            git clone https://github.com/microsoft/vcpkg
+            cd vcpkg
+            ./bootstrap-vcpkg.sh
+            ./vcpkg install colmap:x64-linux
+            ```
+          </Tab>
+          <Tab title="macOS">
+            ```bash
+            git clone https://github.com/microsoft/vcpkg
+            cd vcpkg
+            ./bootstrap-vcpkg.sh
+            ./vcpkg install colmap
+            ```
+          </Tab>
+          <Tab title="Windows (CUDA)">
+            ```bash
+            git clone https://github.com/microsoft/vcpkg
+            cd vcpkg
+            .\bootstrap-vcpkg.bat
+            .\vcpkg install colmap[cuda]:x64-windows
+            ```
+          </Tab>
+          <Tab title="Windows (CPU)">
+            ```bash
+            git clone https://github.com/microsoft/vcpkg
+            cd vcpkg
+            .\bootstrap-vcpkg.bat
+            .\vcpkg install colmap:x64-windows
+            ```
+          </Tab>
+        </Tabs>
+
+        <Tip>
+          COLMAP can be finicky. Capture overlapping, sharp images and move the camera slowly to help it converge. If installation fails, refer to the [COLMAP installation guide](https://colmap.github.io/install.html) or ask on the Nerfstudio Discord.
+        </Tip>
+      </Step>
+
+      <Step title="Process your images">
+        Point `ns-process-data` at your folder of images:
+
+        ```bash
+        ns-process-data images --data {DATA_PATH} --output-dir {PROCESSED_DATA_DIR}
+        ```
+
+        To use separate image sets for training and evaluation (as recommended in [Nerfbusters](https://ethanweber.me/nerfbusters/)):
+
+        ```bash
+        ns-process-data images --data {DATA_PATH} --eval-data {EVAL_DATA_PATH} --output-dir {PROCESSED_DATA_DIR}
+        ```
+
+        Then train with the filename-based eval mode:
+
+        ```bash
+        ns-train nerfacto --data {PROCESSED_DATA_DIR} nerfstudio-data --eval-mode filename
+        ```
+      </Step>
+
+      <Step title="Train">
+        ```bash
+        ns-train nerfacto --data {PROCESSED_DATA_DIR}
+        ```
+      </Step>
+    </Steps>
+  </Tab>
+
+  <Tab title="Video">
+    <Steps>
+      <Step title="Install COLMAP">
+        See the **Images** tab for COLMAP installation instructions. FFmpeg is also required — download it from [ffmpeg.org](https://ffmpeg.org/download.html) and ensure `ffmpeg` is on your `PATH`.
+      </Step>
+
+      <Step title="Process your video">
+        ```bash
+        ns-process-data video --data {VIDEO_PATH} --output-dir {PROCESSED_DATA_DIR}
+        ```
+
+        You can also supply a separate video for evaluation:
+
+        ```bash
+        ns-process-data video --data {VIDEO_PATH} --eval-data {EVAL_VIDEO_PATH} --output-dir {PROCESSED_DATA_DIR}
+        ```
+      </Step>
+
+      <Step title="Train">
+        ```bash
+        ns-train nerfacto --data {PROCESSED_DATA_DIR}
+        ```
+      </Step>
+    </Steps>
+  </Tab>
+
+  <Tab title="360 data">
+    Equirectangular data comes from 360 cameras such as the Insta360. Nerfstudio samples perspective sub-images from each equirectangular frame before running COLMAP.
+
+    <Steps>
+      <Step title="Process equirectangular images">
+        ```bash
+        ns-process-data images \
+          --camera-type equirectangular \
+          --images-per-equirect {8,14} \
+          --crop-factor {top bottom left right} \
+          --data {DATA_PATH} \
+          --output-dir {PROCESSED_DATA_DIR}
+        ```
+
+        `--images-per-equirect` controls how many perspective crops are extracted per frame. 8 works well for most scenes; use 14 if COLMAP struggles to align or fine detail is missing.
+
+        Use `--crop-factor` to remove the portion of the frame where the person holding the camera appears. For example, `--crop-factor 0 0.2 0 0` removes the bottom 20 %. You can also use `--crop-bottom 0.2` as shorthand.
+      </Step>
+
+      <Step title="Process equirectangular video">
+        ```bash
+        ns-process-data video \
+          --camera-type equirectangular \
+          --images-per-equirect {8,14} \
+          --num-frames-target {NUM_FRAMES} \
+          --crop-factor {top bottom left right} \
+          --data {DATA_PATH} \
+          --output-dir {PROCESSED_DATA_DIR}
+        ```
+
+        Set `--num-frames-target` to roughly 3 × (seconds of video). For a 30-second video, use `--num-frames-target 90`.
+      </Step>
+
+      <Step title="Train">
+        ```bash
+        ns-train nerfacto --data {PROCESSED_DATA_DIR}
+        ```
+      </Step>
+    </Steps>
+  </Tab>
+
+  <Tab title="Polycam">
+    Polycam uses the iPhone or iPad LiDAR sensor to capture camera poses directly, so COLMAP is not needed.
+
+    <Steps>
+      <Step title="Enable developer mode in Polycam">
+        In the Polycam app, go to **Settings** and toggle **Developer mode**. This option must be enabled before you start a capture — it does not apply retroactively to existing captures.
+      </Step>
+
+      <Step title="Capture and export">
+        1. Capture in **LiDAR** or **Room** mode.
+        2. Tap **Process** to process the capture in-app.
+        3. Navigate to the export pane.
+        4. Select **raw data** to export a `.zip` file and transfer it to your computer.
+      </Step>
+
+      <Step title="Convert the export">
+        ```bash
+        ns-process-data polycam --data {OUTPUT_FILE.zip} --output-dir {PROCESSED_DATA_DIR}
+        ```
+      </Step>
+
+      <Step title="Train">
+        ```bash
+        ns-train nerfacto --data {PROCESSED_DATA_DIR}
+        ```
+      </Step>
+    </Steps>
+
+    <Tip>
+      Reduce motion blur by using **manual shutter mode** and moving the camera slowly. Good lighting is important for Polycam's pose optimizer.
+    </Tip>
+
+    <Note>
+      A LiDAR-enabled iPhone or iPad is required (iPhone 12 Pro or newer, or compatible iPad Pro).
+    </Note>
+  </Tab>
+
+  <Tab title="KIRI Engine">
+    KIRI Engine works on both Android and iPhone and does not require a LiDAR sensor. No `ns-process-data` step is needed — you train directly from the export.
+
+    <Steps>
+      <Step title="Enable developer mode">
+        After downloading the KIRI Engine app, open **Settings** and enable **Developer Mode**.
+      </Step>
+
+      <Step title="Capture and export">
+        1. Navigate to the captures window and select the **Dev.** tab.
+        2. Tap **+** to create a new capture.
+        3. Choose **Camera pose** as the capture option.
+        4. Capture the scene and give it a name.
+        5. After processing completes, export the scene. KIRI Engine sends it to your email.
+        6. Unzip the file on your computer.
+      </Step>
+
+      <Step title="Train">
+        ```bash
+        ns-train nerfacto --data {KIRI_OUTPUT_DIR}
+        ```
+      </Step>
+    </Steps>
+  </Tab>
+
+  <Tab title="Record3D">
+    Record3D uses the LiDAR sensor on iPhone 12 Pro and newer to calculate camera poses without COLMAP.
+
+    <Steps>
+      <Step title="Record and export">
+        1. Record a video and export with the **EXR + JPG sequence** format.
+        2. Transfer the exported capture folder from your iPhone to your computer.
+      </Step>
+
+      <Step title="Convert to Nerfstudio format">
+        ```bash
+        ns-process-data record3d --data {DATA_DIR} --output-dir {PROCESSED_DATA_DIR}
+        ```
+
+        To include a point cloud (useful for initializing Gaussian splat training), first export a **zipped sequence of PLY point clouds** from Record3D, unzip all `.ply` files into a directory, and pass the directory with `--ply`:
+
+        ```bash
+        ns-process-data record3d --data {DATA_DIR} --ply {PLY_DIR} --output-dir {PROCESSED_DATA_DIR}
+        ```
+
+        Use `--voxel-size` (default `0.8`) to control point cloud density. Lower values are less sparse; higher values are more sparse.
+      </Step>
+
+      <Step title="Train">
+        ```bash
+        ns-train nerfacto --data {PROCESSED_DATA_DIR}
+        ```
+      </Step>
+    </Steps>
+  </Tab>
+
+  <Tab title="Spectacular AI">
+    Spectacular AI's VISLAM fuses camera, IMU, and LiDAR/ToF data, making it more robust than image-only methods like COLMAP for difficult environments.
+
+    Supported devices: iPhones with LiDAR, OAK-D cameras, RealSense D455/D435i, Azure Kinect DK.
+
+    <Steps>
+      <Step title="Install the SDK">
+        With your Nerfstudio conda environment active:
+
+        ```bash
+        pip install spectacularAI[full]
+        ```
+
+        Also install FFmpeg (`apt install ffmpeg` on Linux or via the [Windows guide](https://www.editframe.com/guides/how-to-install-and-start-using-ffmpeg-in-under-10-minutes)) and ensure `ffmpeg` is on your `PATH`.
+      </Step>
+
+      <Step title="Capture data">
+        Follow the [device-specific recording instructions](https://github.com/SpectacularAI/sdk-examples/tree/main/python/mapping#recording-data) for your hardware.
+      </Step>
+
+      <Step title="Process and export">
+        ```bash
+        sai-cli process {DATA_DIR} --preview3d --key_frame_distance=0.05 {OUTPUT_DIR}
+        ```
+
+        `--key_frame_distance` sets the minimum distance (meters) between keyframes. Use `0.05` for small scenes and `0.15` for room-sized scans. Add `--fast` to trade off quality for speed.
+      </Step>
+
+      <Step title="Train">
+        No additional `ns-process-data` step is needed:
+
+        ```bash
+        ns-train nerfacto --data {OUTPUT_DIR}
+        ```
+      </Step>
+    </Steps>
+  </Tab>
+
+  <Tab title="Metashape">
+    Metashape supports any camera and produces high-quality pose estimates.
+
+    <Steps>
+      <Step title="Align images in Metashape">
+        Open your images in Metashape and run **File → Workflow → Align Photos…**
+
+        <Note>
+          All images must use the same sensor type. Multiple sensors are supported within a single project.
+        </Note>
+      </Step>
+
+      <Step title="Export camera alignment">
+        Export the aligned cameras as an XML file: **File → Export → Export Cameras…**
+      </Step>
+
+      <Step title="Convert to Nerfstudio format">
+        ```bash
+        ns-process-data metashape --data {DATA_DIR} --xml {XML_FILE} --output-dir {PROCESSED_DATA_DIR}
+        ```
+
+        If you also exported a point cloud from Metashape (**File → Export → Export Point Cloud**, non-binary, no normals), pass it with `--ply`:
+
+        ```bash
+        ns-process-data metashape --data {DATA_DIR} --xml {XML_FILE} --ply {PLY_FILE} --output-dir {PROCESSED_DATA_DIR}
+        ```
+      </Step>
+
+      <Step title="Train">
+        ```bash
+        ns-train nerfacto --data {PROCESSED_DATA_DIR}
+        ```
+      </Step>
+    </Steps>
+  </Tab>
+
+  <Tab title="RealityCapture">
+    <Steps>
+      <Step title="Align images in RealityCapture">
+        Open your images and run **ALIGNMENT → Align Images**.
+      </Step>
+
+      <Step title="Export camera alignment">
+        Export the camera poses as a CSV file using **Internal/External camera parameters**.
+      </Step>
+
+      <Step title="Convert to Nerfstudio format">
+        ```bash
+        ns-process-data realitycapture --data {DATA_DIR} --csv {CSV_FILE} --output-dir {PROCESSED_DATA_DIR}
+        ```
+      </Step>
+
+      <Step title="Train">
+        ```bash
+        ns-train nerfacto --data {PROCESSED_DATA_DIR}
+        ```
+      </Step>
+    </Steps>
+  </Tab>
+
+  <Tab title="ODM">
+    <Steps>
+      <Step title="Process your dataset with ODM">
+        Follow the [ODM quickstart](https://github.com/OpenDroneMap/ODM#quickstart). After processing, your dataset folder will contain:
+
+        ```text
+        /path/to/dataset/
+        ├── images/
+        ├── odm_report/
+        ├── odm_orthophoto/
+        └── opensfm/
+        ```
+
+        <Note>
+          All images must be captured with the same camera.
+        </Note>
+      </Step>
+
+      <Step title="Convert to Nerfstudio format">
+        ```bash
+        ns-process-data odm --data /path/to/dataset --output-dir {PROCESSED_DATA_DIR}
+        ```
+      </Step>
+
+      <Step title="Train">
+        ```bash
+        ns-train nerfacto --data {PROCESSED_DATA_DIR}
+        ```
+      </Step>
+    </Steps>
+  </Tab>
+
+  <Tab title="Aria">
+    <Steps>
+      <Step title="Install projectaria_tools">
+        ```bash
+        conda activate nerfstudio
+        pip install projectaria-tools'[all]'
+        ```
+      </Step>
+
+      <Step title="Download VRS and run MPS">
+        Download a VRS recording from your Project Aria glasses and run Machine Perception Services (MPS) to extract camera poses.
+      </Step>
+
+      <Step title="Convert to Nerfstudio format">
+        ```bash
+        ns-process-data aria \
+          --vrs-file /path/to/vrs/file \
+          --mps-data-dir /path/to/mps/data \
+          --output-dir {PROCESSED_DATA_DIR}
+        ```
+      </Step>
+
+      <Step title="Train">
+        ```bash
+        ns-train nerfacto --data {PROCESSED_DATA_DIR}
+        ```
+      </Step>
+    </Steps>
+  </Tab>
+</Tabs>

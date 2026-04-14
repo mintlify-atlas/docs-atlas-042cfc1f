@@ -1,0 +1,76 @@
+---
+title: "Nerfstudio: Modular Framework for Neural Radiance Fields"
+description: "Nerfstudio is a modular Python framework for training and exporting NeRFs and Gaussian Splatting models, with a real-time web-based 3D viewer built in."
+---
+
+Nerfstudio is an open-source framework that makes Neural Radiance Fields (NeRFs) and 3D Gaussian Splatting accessible to researchers and developers. It provides a modular pipeline where every component — models, data managers, fields, cameras, and renderers — can be swapped or extended independently, making it straightforward to experiment with new ideas or build on existing methods.
+
+<CardGroup cols={2}>
+  <Card title="Installation" icon="download" href="/quickstart/installation">
+    Set up your environment with conda, pip, or Docker and install all required dependencies.
+  </Card>
+  <Card title="Train your first NeRF" icon="play" href="/quickstart/first-nerf">
+    Download sample data and train a Nerfacto model in minutes with a single command.
+  </Card>
+  <Card title="NeRF Methods" icon="brain" href="/methods/overview">
+    Explore built-in models including Nerfacto, Splatfacto, Instant-NGP, and more.
+  </Card>
+  <Card title="Custom Data" icon="database" href="/data/custom-dataset">
+    Process your own images, video, or LiDAR captures into the Nerfstudio format.
+  </Card>
+  <Card title="Developer Guide" icon="code" href="/developer/new-methods">
+    Learn how to create and register your own NeRF methods using the plugin system.
+  </Card>
+  <Card title="CLI Reference" icon="terminal" href="/reference/cli">
+    Full reference for ns-train, ns-render, ns-export, ns-process-data, and more.
+  </Card>
+</CardGroup>
+
+## Get started in minutes
+
+<Steps>
+  <Step title="Install Nerfstudio">
+    Set up a conda environment and install Nerfstudio with PyTorch and CUDA support.
+    ```bash
+    conda create --name nerfstudio -y python=3.8
+    conda activate nerfstudio
+    pip install nerfstudio
+    ```
+  </Step>
+  <Step title="Download sample data">
+    Use the built-in downloader to fetch the Nerfstudio poster dataset.
+    ```bash
+    ns-download-data nerfstudio --capture-name=poster
+    ```
+  </Step>
+  <Step title="Train a NeRF">
+    Train the recommended Nerfacto model on your data.
+    ```bash
+    ns-train nerfacto --data data/nerfstudio/poster
+    ```
+  </Step>
+  <Step title="View in the 3D viewer">
+    Open the link printed in your terminal to launch the real-time web viewer and inspect training progress.
+  </Step>
+</Steps>
+
+## Why Nerfstudio?
+
+<CardGroup cols={2}>
+  <Card title="Modular architecture" icon="puzzle-piece">
+    Every pipeline component is independently replaceable — swap models, data managers, fields, and cameras without rewriting the full pipeline.
+  </Card>
+  <Card title="Real-time web viewer" icon="eye">
+    Monitor training live, navigate the 3D scene, and create camera paths for video export — all in the browser via the built-in Viser-powered viewer.
+  </Card>
+  <Card title="Rich model library" icon="layer-group">
+    Includes Nerfacto, Splatfacto (Gaussian Splatting), Instant-NGP, Mip-NeRF, TensoRF, and many community third-party methods.
+  </Card>
+  <Card title="Flexible data ingestion" icon="images">
+    Import from COLMAP, Polycam, Record3D, Metashape, RealityCapture, ODM, and more — or define your own data convention.
+  </Card>
+</CardGroup>
+
+<Note>
+Nerfstudio requires an NVIDIA GPU with CUDA installed. See the [installation guide](/quickstart/installation) for full system requirements and setup instructions.
+</Note>
